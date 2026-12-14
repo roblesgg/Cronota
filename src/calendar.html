@@ -1064,7 +1064,8 @@ const tipTarjeta = (() => {
   // El calendario rehace las tarjetas (cada segundo la que está en marcha): se busca la de ahora por su clave.
   const actual = () => {
     if (!el || el.isConnected) return el;
-    const k = el.dataset.taskId ? '.task-block[data-task-id="' + el.dataset.taskId + '"][data-start-ms="' + el.dataset.startMs + '"]' : null;
+    const k = el.dataset.taskId ? '.task-block[data-task-id="' + el.dataset.taskId + '"][data-start-ms="' + el.dataset.startMs + '"]'
+      : el.dataset.reunion ? '.reunion-block[data-reunion="' + CSS.escape(el.dataset.reunion) + '"]' : null;
     const nuevo = k ? document.querySelector(k) : null;
     if (nuevo) el = nuevo;
     return nuevo;
@@ -1116,12 +1117,20 @@ const tipTarjeta = (() => {
       if (dur) fila.appendChild(linea('ta-dur', dur));
       cuerpo.appendChild(fila);
     }
-    lineas.slice(1).forEach(t => {
+    // En las sugerencias la 2.ª línea es la hora y «Clic para añadirla»: la hora ya va arriba y el botón abajo.
+    (el.classList.contains('reunion-block') ? [] : lineas.slice(1)).forEach(t => {
       const m = /^(Nota|Tarea|Lleva)\b:?\s*(.*)$/.exec(t);
       if (m && m[1] !== 'Lleva') { const d = linea('ta-dato', m[2]); d.prepend(linea('ta-etq', m[1])); cuerpo.appendChild(d); }
       else cuerpo.appendChild(linea('ta-dato', t));
     });
     c.appendChild(cuerpo);
+    // Sugerencia de Outlook: también aquí el botón «Añadir» (hace lo mismo que pinchar en ella).
+    if (el.classList.contains('reunion-block')) {
+      const sug = el, btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'ta-anadir'; btn.textContent = 'Añadir a mis horas';
+      btn.addEventListener('click', (e) => { e.stopPropagation(); cerrar(); sug.click(); });
+      cuerpo.appendChild(btn);
+    }
     // Mide el tamaño final fuera de la vista: al menos como la tarjeta, como poco 260 px de ancho.
     const ancho = Math.min(Math.max(r.width + 24, 260), 360, innerWidth - 16);
     c.style.cssText += ';left:-9999px;top:0;width:' + ancho + 'px';
@@ -1151,7 +1160,7 @@ const tipTarjeta = (() => {
     reloj = setTimeout(abrir, ESPERA);
   });
   document.addEventListener('mouseleave', cerrar);
-  ['mousedown', 'contextmenu', 'wheel', 'keydown'].forEach(t => window.addEventListener(t, cerrar, true));
+  ['mousedown', 'contextmenu', 'wheel', 'keydown'].forEach(t => window.addEventListener(t, (e) => { if (e.target && e.target.closest && e.target.closest('.tarjeta-alante')) return; cerrar(); }, true));
   window.addEventListener('blur', cerrar);
   return { cerrar };
 })();
@@ -1730,6 +1739,7 @@ function pintarReuniones(col, date) {
     const startH = (from - dayStart) / 3600000, endH = Math.min((to - dayStart) / 3600000, 23 + 59 / 60);
     const b = document.createElement('div');
     b.className = 'reunion-block' + (((endH - startH) * ROW_H) < 62 ? ' bajita' : '');
+    b.dataset.reunion = r.id;   // para volver a encontrarla si se repinta (tipTarjeta)
     b.style.top = (startH * ROW_H) + 'px';
     b.style.height = Math.max(16, (endH - startH) * ROW_H - 2) + 'px';
     const hora = `${hourToHHMM(startH)}–${hourToHHMM(endH)}`;

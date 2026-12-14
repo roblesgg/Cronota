@@ -798,6 +798,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent2); }
 .tarjeta-alante.running .ta-dur::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: currentColor; animation: legendPulse 1.4s ease-in-out infinite; }
 .tarjeta-alante .ta-dato { font-size: 12px; line-height: 1.4; opacity: .92; overflow-wrap: break-word; white-space: pre-wrap; }
 .tarjeta-alante .ta-etq { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; opacity: .65; margin-bottom: 1px; }
+.tarjeta-alante .ta-anadir {
+  pointer-events: auto; align-self: flex-end; margin-top: 4px; border: none; cursor: pointer; font-family: inherit;
+  padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 650; color: #fff; background: #0f6cbd;
+  box-shadow: 0 4px 12px -4px rgba(0,0,0,.5); transition: background .15s ease, transform .2s var(--spring, ease);
+}
+.tarjeta-alante .ta-anadir:hover { background: #1a86e0; }
+.tarjeta-alante .ta-anadir:active { transform: scale(.95); }
 .cal-app .task-block.tiene-alante, .cal-app .reunion-block.tiene-alante { opacity: .35; transition: opacity .2s ease; }
 @media (prefers-reduced-motion: reduce) { .tarjeta-alante .ta-cuerpo { transition: none; } }
 /* Nombre entero de la lista lateral (pildoraNombre en calendar.html). */
