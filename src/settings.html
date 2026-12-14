@@ -131,6 +131,7 @@
   }
   .seg button:hover { color:var(--text); }
   .seg button.active { background:var(--accent-soft-2);color:var(--accent); }
+  .seg-texto { flex-wrap:nowrap; } .seg-texto button { flex:1; white-space:nowrap; }
 
   /* Colores de la barrita */
   .swatches { display:flex;gap:9px;flex-wrap:wrap; }
@@ -617,9 +618,14 @@
           <span class="day-name">Pararla automáticamente a esa hora</span>
           <input type="checkbox" class="day-check" id="leaveAutoStop" title="Si no, solo te aviso">
         </div>
-        <div class="day-row">
-          <span class="day-name">La misma hora todos los días</span>
-          <input type="checkbox" class="day-check" id="leaveSameEveryDay">
+        <!-- 2.19.4: antes era «La misma hora todos los días» (había que apagarlo para ver los días). -->
+        <div class="campo">
+          <span class="sub-label">Hora de salida</span>
+          <div class="seg seg-texto" id="leaveModoSeg">
+            <button type="button" data-igual="1">Todos los días igual</button>
+            <button type="button" data-igual="0">Cada día a su hora</button>
+          </div>
+          <input type="checkbox" id="leaveSameEveryDay" hidden>
         </div>
         <div class="day-row" id="leaveSingleRow">
           <span class="day-name">Salgo a las</span>
@@ -1194,6 +1200,17 @@ function applyLeave() {
   document.getElementById(id).addEventListener('change', () => { updateLeaveVisibility(); applyLeave(); });
 });
 document.getElementById('leaveTime').addEventListener('change', applyLeave);
+// Selector «Todos los días igual / Cada día a su hora»: maneja la casilla escondida de antes.
+function pintarModoSalida() {
+  const igual = document.getElementById('leaveSameEveryDay').checked;
+  document.querySelectorAll('#leaveModoSeg button').forEach(b => b.classList.toggle('active', (b.dataset.igual === '1') === igual));
+}
+document.querySelectorAll('#leaveModoSeg button').forEach(b => b.addEventListener('click', () => {
+  const caja = document.getElementById('leaveSameEveryDay'), igual = b.dataset.igual === '1';
+  if (caja.checked === igual) return;
+  caja.checked = igual;
+  pintarModoSalida(); updateLeaveVisibility(); applyLeave();
+}));
 
 // ---------- Días visibles del calendario ----------
 let weekDays = [1, 2, 3, 4, 5, 6, 0];
@@ -1735,6 +1752,7 @@ ipcRenderer.on('settings', (_, s) => {
 
   document.getElementById('leaveEnabled').checked = !!s.leaveEnabled;
   document.getElementById('leaveSameEveryDay').checked = s.leaveSameEveryDay !== false;
+  pintarModoSalida();
   document.getElementById('leaveAutoStop').checked = !!s.leaveAutoStop;
   document.getElementById('leaveTime').value = s.leaveTime || '18:00';
   if (s.leaveDays) leaveDays = { ...leaveDays, ...s.leaveDays };
