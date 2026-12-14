@@ -692,6 +692,12 @@
       </div>
     </div>
 
+    <!-- 2.19.5: sección de la tarea al editar una entrada (al crear ya se elige con la tarea nueva). -->
+    <div id="popupSeccionFila" style="display:none;align-items:center;gap:8px">
+      <span class="back-label" style="flex-shrink:0">Sección</span>
+      <select id="popupSeccionTarea" style="flex:1"></select>
+    </div>
+
     <!-- 2.19.3: subtarea de la entrada nueva: una que ya exista o una nueva (también si la tarea es nueva). -->
     <div id="popupCrearSub" style="display:none;flex-direction:column;gap:8px">
       <div style="display:flex;align-items:center;gap:8px">
@@ -2968,6 +2974,8 @@ function openEditPopup(task, entryIndex, entry, ancla) {
   }
   document.getElementById('popupNote').value = entry.note || '';
   updatePopupTaskMemo(task);
+  document.getElementById('popupSeccionTarea').dataset.tarea = '';
+  pintarSeccionTarea();
   renderPopupSubtasks(task, entry);
   renderPopupQuickActions(task, entryIndex, entry);
   pintarCabeceraPopup(task, entry, popupCtx.date);
@@ -3295,7 +3303,29 @@ function alternarNuevaTarea(forzarNueva) {
 // Fila «Subtarea» de la entrada nueva: sus subtareas, «Sin subtarea» y «+ Nueva subtarea…»
 // (que abre un campo para el nombre; la crea el proceso principal al guardar). En una tarea
 // nueva solo hay «Sin subtarea» y «+ Nueva subtarea…». Desde Outlook no sale.
+// La tarea del bocadillo, si ya existe y se puede tocar (para su sección).
+function tareaDelPopup() {
+  if (popupMode === 'edit') return popupCtx && popupCtx.task && !popupCtx.task.deleted ? popupCtx.task : null;
+  return null;
+}
+function pintarSeccionTarea() {
+  const fila = document.getElementById('popupSeccionFila');
+  const t = tareaDelPopup();
+  if (!t) { fila.style.display = 'none'; return; }
+  fila.style.display = 'flex';
+  const sel = document.getElementById('popupSeccionTarea');
+  const mismo = sel.dataset.tarea === t.id;
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const opcion = (v, texto) => { const o = document.createElement('option'); o.value = v; o.textContent = texto; sel.appendChild(o); };
+  opcion('', 'Sin sección');
+  ((currentState && currentState.groups) || []).forEach(g => opcion(g.id, g.name));
+  sel.dataset.tarea = t.id;
+  const v = mismo ? prev : (t.groupId || '');
+  sel.value = [...sel.options].some(o => o.value === v) ? v : '';
+}
 function pintarCrearSub() {
+  pintarSeccionTarea();
   const caja = document.getElementById('popupCrearSub');
   const esNueva = popupSelectedTaskId === '__new__';
   const t = !esNueva && ((currentState && currentState.tasks) || []).find(x => x.id === popupSelectedTaskId);
@@ -3447,6 +3477,13 @@ function savePopup() {
       newSubName = document.getElementById('popupCrearSubNombre').value.trim();
       if (!newSubName) { showAlertPopup('Ponle un nombre a la subtarea'); return; }
     } else if (v) subId = v;
+  }
+
+  // Sección de la tarea: si se cambió, se le pone (es solo su etiqueta).
+  const tSec = tareaDelPopup();
+  if (tSec && document.getElementById('popupSeccionFila').style.display !== 'none') {
+    const g = document.getElementById('popupSeccionTarea').value || null;
+    if (g !== (tSec.groupId || null)) ipcRenderer.send('action', { type: 'set-task-group', payload: { taskId: tSec.id, groupId: g } });
   }
 
   if (popupMode === 'create') {

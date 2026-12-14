@@ -1222,6 +1222,17 @@ function moveTaskToGroup(taskId, groupId) {
   saveData(); broadcastState();
 }
 
+// 2.19.5: desde el calendario, cambiar la sección de una tarea (o quitársela) sin más:
+// no la pausa ni cambia si está en el Panel.
+function setTaskGroup(taskId, groupId) {
+  const task = state.tasks.find(t => t.id === taskId);
+  if (!task || task.deleted) return;
+  const g = groupId && state.groups.some(x => x.id === groupId) ? groupId : null;
+  if ((task.groupId || null) === g) return;
+  task.groupId = g;
+  saveData(); broadcastState();
+}
+
 function restoreAndStartTask(taskId, backMinutes, subId, note) {
   const task = state.tasks.find(t => t.id === taskId);
   if (!task) return;
@@ -3794,6 +3805,7 @@ ipcMain.on('action', (event, { type, payload }) => {
     case 'rename-group':  renameGroup(payload.groupId, payload.name); break;
     case 'delete-group':  deleteGroup(payload.groupId); break;
     case 'move-task-to-group': moveTaskToGroup(payload.taskId, payload.groupId); break;
+    case 'set-task-group': setTaskGroup(payload.taskId, payload.groupId); break;
     case 'set-group-palette': setGroupPalette(payload.groupId, payload.palette); break;
     case 'guardar-paleta': guardarPaletaPropia(payload); break;   // 2.15
     case 'borrar-paleta': borrarPaletaPropia(payload && payload.id); break;

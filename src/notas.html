@@ -64,6 +64,15 @@
     background:color-mix(in srgb, var(--bg2) 55%, transparent);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);border:1px solid rgba(255,255,255,.1);transition:color .2s; }
   .pista-raton:hover { color:var(--text); }
   .modos button { color:var(--text2); }
+  /* «Ver vacías»: chiquitito, al lado de las maneras; solo en las vistas por columnas. */
+  .modos .ver-vacias { width:auto;height:24px;align-self:center;margin-left:6px;padding:0 9px 0 6px;border-radius:999px;font-size:11px;font-weight:600;gap:6px;display:flex;align-items:center;white-space:nowrap; }
+  .modos .ver-vacias[hidden] { display:none; }
+  .modos .ver-vacias i { width:20px;height:12px;border-radius:999px;background:color-mix(in srgb, var(--text3) 45%, transparent);position:relative;transition:background .2s; }
+  .modos .ver-vacias i::after { content:'';position:absolute;left:2px;top:2px;width:8px;height:8px;border-radius:50%;background:#fff;transition:transform .25s cubic-bezier(.34,1.56,.64,1); }
+  .modos .ver-vacias.on { color:var(--text); }
+  .modos .ver-vacias.on i { background:var(--accent); }
+  .modos .ver-vacias.on i::after { transform:translateX(8px); }
+  .grupo-cab.vacia { opacity:.55; }
   .modos button.activo { color:var(--accent);background:radial-gradient(120% 90% at 30% 0%, rgba(255,255,255,.3), rgba(255,255,255,0) 60%), color-mix(in srgb, var(--accent2) 30%, transparent); }
   /* Transición entre maneras: las notas se deslizan a su sitio nuevo, una tras otra. */
   .lienzo.animando .nota { transition:left .65s cubic-bezier(.34,1.25,.64,1), top .65s cubic-bezier(.34,1.25,.64,1), width .5s cubic-bezier(.22,1,.36,1), height .5s cubic-bezier(.22,1,.36,1), opacity .3s, filter .3s; }
@@ -515,6 +524,7 @@
         <button type="button" data-m="seccion" title="Por sección"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
         <button type="button" data-m="urgencia" title="Por urgencia"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5h.01"/></svg></button>
         <button type="button" data-m="fecha" title="Por fecha: vencidas, hoy, esta semana…"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button>
+        <button type="button" class="ver-vacias" id="verVacias" title="Enseñar también las columnas sin notas" hidden><i></i>Ver vacías</button>
       </div>
       <!-- Pista: con el clic derecho arrastrando se mueve la pizarra -->
       <div class="pista-raton" title="Mantén el clic derecho y arrastra para moverte por la pizarra (clic derecho sin mover: el menú)">
@@ -880,7 +890,7 @@ function nuevaNotaEn(x, y, inicial, extra) {
   vivoPoner(inicial || '');
   document.getElementById('pnSeccion').value = extra.seccion !== undefined ? extra.seccion : (filtroSeccion || '');
   document.getElementById('pnRecordatorio').value = '';
-  document.getElementById('pnVence').value = '';
+  document.getElementById('pnVence').value = extra.vence ? aLocal(extra.vence).slice(0, 10) : '';
   pintarUrgenciaPop(); pintarColoresPop(); modoEditor(false);
   document.getElementById('pnDentro').hidden = true;
   pintarProps();
@@ -969,7 +979,7 @@ function pintar(forzar) {
     quedan.add(n.id);
   });
   ya.forEach((el, id) => { if (!quedan.has(id)) el.remove(); });
-  document.getElementById('mapaVacio').hidden = vistas.length > 0;
+  document.getElementById('mapaVacio').hidden = vistas.length > 0 || (verVacias && modoColumnas());
   seleccion = new Set([...seleccion].filter(id => quedan.has(id)));
   marcarSeleccion();
   colocar(false);
@@ -1234,8 +1244,23 @@ function irse(el, luego, animar) { if (!animar || !el) { luego(); return; } el.c
 const MODOS = ['libre', 'cuadricula', 'mosaico', 'filas', 'seccion', 'urgencia', 'fecha'];
 function leerModo() { try { const m = localStorage.getItem(clavePiz('notas.modo')) || localStorage.getItem('notas.modo'); return MODOS.includes(m) ? m : 'libre'; } catch { return 'libre'; } }
 let modo = leerModo();
-function pintarModos() { document.querySelectorAll('#modos button').forEach(b => b.classList.toggle('activo', b.dataset.m === modo)); }
-document.querySelectorAll('#modos button').forEach(b => b.onclick = () => cambiarModo(b.dataset.m));
+// «Ver vacías»: en las vistas por columnas, enseñar también las columnas sin notas (cada pizarra lo suyo).
+const leerVacias = () => { try { return localStorage.getItem(clavePiz('notas.vacias')) === '1'; } catch { return false; } };
+let verVacias = leerVacias();
+const modoColumnas = () => modo === 'seccion' || modo === 'urgencia' || modo === 'fecha';
+function pintarModos() {
+  document.querySelectorAll('#modos button[data-m]').forEach(b => b.classList.toggle('activo', b.dataset.m === modo));
+  verVacias = leerVacias();
+  const t = document.getElementById('verVacias');
+  t.hidden = !modoColumnas(); t.classList.toggle('on', verVacias);
+}
+document.querySelectorAll('#modos button[data-m]').forEach(b => b.onclick = () => cambiarModo(b.dataset.m));
+document.getElementById('verVacias').onclick = () => {
+  verVacias = !verVacias;
+  try { localStorage.setItem(clavePiz('notas.vacias'), verVacias ? '1' : '0'); } catch {}
+  pintarModos(); colocar(true);
+  document.getElementById('mapaVacio').hidden = notasVisibles().length > 0 || verVacias;
+};
 pintarModos();
 function cambiarModo(m) {
   if (!MODOS.includes(m) || m === modo) return;
@@ -1359,11 +1384,11 @@ function colocar(animar) {
     orden.forEach((n, i) => { const h = alto(n, w); huecos.push({ id: n.id, x: 0, y, w, h }); poner(n, 0, y, w, i); y += h + 10; });
   } else {
     columnas = [];
-    grupos(orden, reorden && reorden.grupo != null ? { id: reorden.id, clave: reorden.grupo } : null, !!reorden).forEach((g, gi) => {
+    grupos(orden, reorden && reorden.grupo != null ? { id: reorden.id, clave: reorden.grupo } : null, !!reorden || verVacias).forEach((g, gi) => {
       const x = gi * (ANCHO_NOTA + ANCHO_G * 2);
       columnas.push({ clave: g.clave, x });
       const cab = document.createElement('div');
-      cab.className = 'grupo-cab';
+      cab.className = 'grupo-cab' + (g.notas.length ? '' : ' vacia');
       if (g.color) cab.style.setProperty('--c', g.color);
       cab.innerHTML = `<i></i>${esc(g.nombre)} <span>${g.notas.length}</span>`;
       cab.style.left = x + 'px'; cab.style.top = modo === 'seccion' ? '-42px' : '-30px'; cab.style.animationDelay = (animar ? gi * 60 : 0) + 'ms';
@@ -1491,20 +1516,33 @@ const dia = (desplaza, hora) => { const d = new Date(); d.setDate(d.getDate() + 
 const proximo = (diaSemana, hora) => { const d = new Date(); const falta = ((diaSemana - d.getDay()) + 7) % 7 || 7; return dia(falta, hora); };
 const finDeMes = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).getTime(); };
 
+// En las vistas por columnas, la columna que hay bajo (x, y) del mapa (o null).
+function columnaEn(p) {
+  if (!modoColumnas() || !columnas.length || p.y < -60) return null;
+  return columnas.find(c => p.x >= c.x - ANCHO_G && p.x < c.x + ANCHO_NOTA + ANCHO_G) || null;
+}
 function menuMapa(e) {
   const p = aMapa(e.clientX, e.clientY);
+  // Si es en una columna, la nota nueva sale ya con lo de esa columna (se puede cambiar).
+  const col = columnaEn(p);
+  const deCol = col ? (propiedadDeColumna(col.clave) || {}) : {};
+  const extraCol = {};
+  if ('seccion' in deCol) extraCol.seccion = deCol.seccion || '';
+  if ('urgencia' in deCol) extraCol.urgencia = deCol.urgencia || '';
+  if ('vence' in deCol && deCol.vence) extraCol.vence = deCol.vence;
+  const conCol = (x) => Object.assign({}, extraCol, x || {});
   let portapapeles = '';
   try { portapapeles = require('electron').clipboard.readText().trim(); } catch {}
   const items = [
-    { label: 'Nota aquí', hint: 'Escríbela en este sitio', icon: IC.plus, tone: 'accent', run: () => nuevaNotaEn(p.x - 24, p.y - 18) },
-    { label: 'Lista aquí', hint: 'Con casillas para ir marcando', icon: IC.lista, tone: 'success', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '[ ] ') },
-    { label: 'Urgente aquí', hint: 'Nota con urgencia alta', icon: IC.urgencia, tone: 'danger', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '', { urgencia: 'alta' }) },
-    portapapeles ? { label: 'Pegar como nota', hint: portapapeles.slice(0, 40), icon: IC.pegar, run: () => enviar('nota-crear', { texto: portapapeles.slice(0, 4000), seccion: filtroSeccion || null, x: p.x - 24, y: p.y - 18 }) } : null,
+    { label: 'Nota aquí', hint: 'Escríbela en este sitio', icon: IC.plus, tone: 'accent', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '', conCol()) },
+    { label: 'Lista aquí', hint: 'Con casillas para ir marcando', icon: IC.lista, tone: 'success', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '[ ] ', conCol()) },
+    { label: 'Urgente aquí', hint: 'Nota con urgencia alta', icon: IC.urgencia, tone: 'danger', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '', conCol({ urgencia: 'alta' })) },
+    portapapeles ? { label: 'Pegar como nota', hint: portapapeles.slice(0, 40), icon: IC.pegar, run: () => enviar('nota-crear', Object.assign({ texto: portapapeles.slice(0, 4000), seccion: filtroSeccion || null, x: p.x - 24, y: p.y - 18 }, 'seccion' in extraCol ? { seccion: extraCol.seccion || null } : {}, extraCol.urgencia ? { urgencia: extraCol.urgencia } : {})) } : null,
     { label: 'Nueva sección', hint: 'Para agrupar notas', icon: IC.seccion, run: () => abrirPopSec(null) },
     { label: 'Ordenar', hint: modo === 'libre' ? 'En columnas, sin montarse' : 'Sin huecos, en su orden', icon: IC.lista, run: () => ordenarAqui() },
     { label: 'Ver todas', hint: 'Encuadrar el mapa', icon: IC.ver, run: () => encuadrar(true) },
   ].filter(Boolean);
-  RadialMenu.open({ x: e.clientX, y: e.clientY, title: 'Mapa', subtitle: 'Notas', items });
+  RadialMenu.open({ x: e.clientX, y: e.clientY, title: col ? ((grupos([], null, true).find(g => g.clave === col.clave) || {}).nombre || 'Mapa') : 'Mapa', subtitle: col ? 'Nota en esta columna' : 'Notas', items });
 }
 
 function menuNota(e, n) {
