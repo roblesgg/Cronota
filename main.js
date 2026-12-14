@@ -376,6 +376,14 @@ WHATS_NEW['2.19.3'] = { title: 'Novedades de Cronota 2.19.3', steps: [
     text:'«Iniciar con Windows» viene activado y ya muestra su estado real. Si no lo quieres, se apaga en Ajustes → General.' },
 ] };
 
+// 2.19.4: Añadir de Outlook siempre a mano y hora de salida por días más fácil de encontrar.
+WHATS_NEW['2.19.4'] = { title: 'Novedades de Cronota 2.19.4', steps: [
+  { icon:'calendar', title:'Añadir reuniones, siempre a mano',
+    text:'Al pasar el ratón por una reunión de Outlook en el calendario sale el botón «Añadir», también en las más pequeñas. Y si la reunión se amplía para enseñar su nombre entero, el botón va dentro.' },
+  { icon:'reloj', title:'Una hora de salida para cada día',
+    text:'En Ajustes → Avisos → Aviso al salir eliges «Todos los días igual» o «Cada día a su hora»: con la segunda, cada día lleva su hora y su interruptor.' },
+] };
+
 const TRASH_RETENTION_DAYS = 30;   // cuánto tiempo se puede restaurar una tarea desde la papelera
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
