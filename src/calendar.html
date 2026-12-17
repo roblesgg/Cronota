@@ -1005,7 +1005,7 @@ function totalsForRange(from, to) {
 // en la rejilla: eso lo hacía la lista "Tareas", que ya no está por repetir lo mismo
 // sin decir cuánto tiempo llevaba cada una.
 // 2.19.3: nombre entero de la lista lateral. Si el nombre está cortado y el ratón se queda
-// 1 s encima, la fila se despliega en una píldora que crece desde el nombre hacia la
+// 350 ms encima, la fila se despliega en una píldora que crece desde el nombre hacia la
 // derecha (en vez del recuadro negro de Windows). Al salir se recoge.
 const pildoraNombre = (() => {
   let reloj = null, item = null, pild = null;   // item = la clave de la fila (listId:taskId)
@@ -1033,7 +1033,7 @@ const pildoraNombre = (() => {
     p.animate([
       { clipPath: `inset(0 ${desde}px 0 0 round 999px)`, opacity: .7 },
       { clipPath: 'inset(0 0px 0 0 round 999px)', opacity: 1 },
-    ], { duration: 420, easing: 'cubic-bezier(.2,.9,.25,1)' });
+    ], { duration: 280, easing: 'cubic-bezier(.2,.9,.25,1)' });
     pild = p;
   }
   document.addEventListener('mouseover', (e) => {
@@ -1045,7 +1045,7 @@ const pildoraNombre = (() => {
     cerrar();
     if (!clave) return;
     item = clave;
-    reloj = setTimeout(() => abrir(clave), 1000);
+    reloj = setTimeout(() => abrir(clave), 350);
   });
   document.addEventListener('mouseleave', cerrar);
   // Sale de la píldora hacia fuera de la lista sin pasar por otro elemento: también se cierra.
@@ -1186,7 +1186,7 @@ function renderTotalsInto(listId, totals, vacio) {
     const item = document.createElement('div');
     item.className = 'legend-item' + (oculta ? ' hidden-task' : '') +
       (task.id === currentState.activeTaskId ? ' active-task' : '');
-    item._nombre = task.name; item.dataset.clave = listId + ':' + task.id;   // 2.19.3: si se corta, sale entero en una píldora al dejar el ratón 1 s (pildoraNombre)
+    item._nombre = task.name; item.dataset.clave = listId + ':' + task.id;   // 2.19.3: si se corta, sale entero en una píldora al dejar el ratón 350 ms (pildoraNombre)
     item.innerHTML = `
       <div class="legend-dot" style="background:${task.color}"></div>
       <span class="legend-name">${task.name}${task.deleted ? ' <span class="legend-deleted-tag">(eliminada)</span>' : ''}</span>
