@@ -384,6 +384,14 @@ WHATS_NEW['2.19.4'] = { title: 'Novedades de Cronota 2.19.4', steps: [
     text:'En Ajustes → Avisos → Aviso al salir eliges «Todos los días igual» o «Cada día a su hora»: con la segunda, cada día lleva su hora y su interruptor.' },
 ] };
 
+WHATS_NEW['2.19.5'] = { title: 'Novedades de Cronota 2.19.5', steps: [
+  { icon:'calendar', title:'Cambia la sección al editar',
+    text:'Al editar un rato en el calendario tienes una fila «Sección» para cambiar la de su tarea o quitársela, sin pausarla. Y en la lista de la izquierda, el nombre entero de una tarea sale en cuanto pasas el ratón.' },
+  { icon:'folder', title:'Todas las columnas en Notas',
+    text:'En las vistas por columnas (por sección, urgencia o fecha) el interruptor «Ver vacías» enseña también las columnas sin notas. Con el clic derecho en una columna, la nota nueva ya sale con esa columna elegida.' },
+  { icon:'spark', title:'El cristal ya no se queda pillado',
+    text:'Después de suspender o bloquear el PC, el fondo translúcido del panel podía quedarse congelado. Ahora se recupera solo.' },
+] };
 const TRASH_RETENTION_DAYS = 30;   // cuánto tiempo se puede restaurar una tarea desde la papelera
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
