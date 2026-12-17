@@ -954,6 +954,19 @@ function colorForNewTask(groupId, manualColor) {
   return nextAutoColor();
 }
 
+// 2.19.6: al meter una tarea en una sección con paleta, toma un color de esa paleta (el que
+// menos se use allí). Si ya tenía uno de esa paleta, lo conserva.
+function colorAlEntrarEnSeccion(task, groupId) {
+  const g = groupId && state.groups.find(x => x.id === groupId);
+  if (!task || !g || !g.palette) return;
+  const p = todasLasPaletas()[g.palette];
+  if (!p || !Array.isArray(p.colors) || !p.colors.length) return;
+  if (p.colors.some(c => String(c).toLowerCase() === String(task.color || '').toLowerCase())) return;
+  const enUso = state.tasks.filter(t => t.id !== task.id && t.groupId === g.id && !t.deleted).map(t => t.color);
+  const c = colorFromGroupPalette(g.palette, enUso, Math.random, todasLasPaletas());
+  if (c) task.color = c;
+}
+
 function createTask(name, color, opts) {
   const id = Date.now().toString();
   const o = opts || {};
@@ -1092,6 +1105,7 @@ function archiveTask(taskId, groupId, groupName) {
   if (!gid || !state.groups.some(g => g.id === gid)) return;
   if (state.activeTaskId === taskId) pauseActive();
   task.archived = true;
+  if (task.groupId !== gid) colorAlEntrarEnSeccion(task, gid);
   task.groupId = gid;
   saveData(); broadcastState();
 }
@@ -1225,6 +1239,7 @@ function moveTaskToGroup(taskId, groupId) {
   const task = state.tasks.find(t => t.id === taskId);
   if (!task || !state.groups.some(g => g.id === groupId)) return;
   if (state.activeTaskId === taskId) pauseActive();
+  if (task.groupId !== groupId) colorAlEntrarEnSeccion(task, groupId);
   task.groupId = groupId;
   task.archived = true;
   saveData(); broadcastState();
@@ -1237,6 +1252,7 @@ function setTaskGroup(taskId, groupId) {
   if (!task || task.deleted) return;
   const g = groupId && state.groups.some(x => x.id === groupId) ? groupId : null;
   if ((task.groupId || null) === g) return;
+  colorAlEntrarEnSeccion(task, g);
   task.groupId = g;
   saveData(); broadcastState();
 }
