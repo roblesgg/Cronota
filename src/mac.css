@@ -636,6 +636,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent2); }
 .cal-app .task-block.diminuto { padding: 0 9px 0 10px; }
 .cal-app .task-block.diminuto .tb-name { font-size: 10.5px; line-height: 1; }
 .cal-app .task-block.diminuto .tb-time-dur { font-size: 10px; line-height: 1; }
+/* 2.19.6: las de 15-29 min en columnas estrechas (la semana): sin la duración, que se come el
+   nombre; el nombre ocupa todo el ancho y la duración sale al pasar el ratón (tarjeta delante). */
+.cal-app .task-block.mini { container-type: size; }
+@container (max-width: 150px) {
+  .cal-app .task-block.mini .tb-time-dur { display: none; }
+  .cal-app .task-block.mini .tb-head { min-width: 0; width: 100%; }
+  .cal-app .task-block.mini .tb-name { width: 100%; }
+}
+.cal-app .task-block.mini.running .tb-name { padding-right: 10px; }   /* que no lo pise el puntito de «en marcha» */
 .cal-app .task-block.raya { padding: 0; }
 .cal-app .task-block.raya .tb-head { display: none; }
 @keyframes blkRecien {

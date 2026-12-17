@@ -1066,7 +1066,10 @@ const pildoraNombre = (() => {
 // coge el ratón: los clics y el arrastre siguen yendo a la tarjeta de debajo.
 const tipTarjeta = (() => {
   const ESPERA = 600;
-  let reloj = null, el = null, copia = null, origen = null, x = 0, y = 0;
+  let reloj = null, el = null, copia = null, origen = null, x = 0, y = 0, tic = null;
+  // 2.19.6: en la tarea en marcha, lo que lleva va contando (con segundos) mientras está delante.
+  const lleva = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60;
+    return (h ? h + 'h ' + String(m).padStart(2, '0') + 'm ' : m ? m + 'm ' : '') + String(ss).padStart(2, '0') + 's'; };
   // El calendario rehace las tarjetas (cada segundo la que está en marcha): se busca la de ahora por su clave.
   const actual = () => {
     if (!el || el.isConnected) return el;
@@ -1079,6 +1082,7 @@ const tipTarjeta = (() => {
   const reducido = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   function cerrar() {
     clearTimeout(reloj); reloj = null;
+    clearInterval(tic); tic = null;
     const c = copia, o = origen, bajo = actual();
     copia = null; origen = null; el = null;
     if (!c) return;
@@ -1095,6 +1099,7 @@ const tipTarjeta = (() => {
   // ¿La tarjeta ya enseña todo? Entonces no hace falta traerla delante.
   const recortado = n => !n || !n.offsetParent || n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1;
   function leFaltaAlgo(b) {
+    if (b.classList.contains('running')) return true;   // la que corre: siempre, para ver cómo cuenta
     const lineas = String(b._tip || '').split('\n').filter(Boolean);
     if (b.classList.contains('reunion-block')) return recortado(b.querySelector('.rb-titulo')) || recortado(b.querySelector('.rb-hora')) || lineas.length > 1;
     if (b.scrollHeight > b.clientHeight + 1) return true;
@@ -1124,7 +1129,8 @@ const tipTarjeta = (() => {
       cuerpo.appendChild(fila);
     }
     // En las sugerencias la 2.ª línea es la hora y «Clic para añadirla»: la hora ya va arriba y el botón abajo.
-    (el.classList.contains('reunion-block') ? [] : lineas.slice(1)).forEach(t => {
+    const enMarcha = el.classList.contains('running') && Number(el.dataset.startMs) > 0;
+    (el.classList.contains('reunion-block') ? [] : lineas.slice(1).filter(t => !(enMarcha && /^Lleva\b/.test(t)))).forEach(t => {
       const m = /^(Nota|Tarea|Lleva)\b:?\s*(.*)$/.exec(t);
       if (m && m[1] !== 'Lleva') { const d = linea('ta-dato', m[2]); d.prepend(linea('ta-etq', m[1])); cuerpo.appendChild(d); }
       else cuerpo.appendChild(linea('ta-dato', t));
@@ -1147,6 +1153,15 @@ const tipTarjeta = (() => {
     c.style.left = izq + 'px'; c.style.top = arriba + 'px'; c.style.width = ancho + 'px'; c.style.height = alto + 'px';   // fijo: al acabar la animación no da un salto
     el.classList.add('tiene-alante');
     copia = c; origen = r;
+    if (enMarcha) {
+      const ini = Number(el.dataset.startMs);
+      let d = c.querySelector('.ta-dur');
+      if (!d) { d = linea('ta-dur', ''); (c.querySelector('.ta-fila') || cuerpo).appendChild(d); }
+      d.classList.add('ta-vivo');
+      const poner = () => { d.textContent = lleva(Date.now() - ini); };
+      poner();
+      tic = setInterval(() => { if (copia === c) poner(); else { clearInterval(tic); tic = null; } }, 1000);
+    }
     if (reducido()) { c.classList.add('abierta'); return; }
     c.animate([
       { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', boxShadow: '0 0 0 rgba(0,0,0,0)' },
