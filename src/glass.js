@@ -631,7 +631,14 @@ void main() {
 
     // Mientras el host anima su tarjeta no se lee la pantalla (se sigue pintando con el último
     // fondo): leerla y desenfocarla en cada fotograma es lo que se comía la animación.
-    congelar(on) { this._congelado = !!on; }
+    // 2.19.5: con red: si nadie lo suelta (una animación cortada a medias), se suelta solo a los
+    // 2,5 s, para que el fondo no se quede pillado.
+    // sinLimite: congelado a propósito mientras dure (panel escondido, redimensionar a mano).
+    congelar(on, sinLimite) {
+      this._congelado = !!on;
+      clearTimeout(this._descongelar);
+      if (on && !sinLimite) this._descongelar = setTimeout(() => { this._congelado = false; }, 2500);
+    }
 
     // Lo de detrás AHORA (esperando a la GPU si hace falta) y repintado: para que, al volver a
     // verse tras un rato escondido, el cristal no salga con el fondo de la última vez.
@@ -987,7 +994,9 @@ void main() {
   // Mientras el usuario hace una captura de pantalla, la ventana deja de estar excluida (para salir
   // en ella): el cristal se queda con su último fotograma para no verse a sí mismo (main.js).
   let pausaCaptura = false;
-  try { require('electron').ipcRenderer.on('captura-pausa', (_, on) => { pausaCaptura = !!on; }); } catch {}
+  // 2.19.5: si el aviso de que la captura ha terminado no llega, a los 20 s se sigue igualmente.
+  let pausaReloj = 0;
+  try { require('electron').ipcRenderer.on('captura-pausa', (_, on) => { pausaCaptura = !!on; clearTimeout(pausaReloj); if (on) pausaReloj = setTimeout(() => { pausaCaptura = false; }, 20000); }); } catch {}
 
   global.LiquidGlass = { attach, supported, pantallaEnVivo, pantallaNativa, CFG };
 })(typeof window !== 'undefined' ? window : globalThis);

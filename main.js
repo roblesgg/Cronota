@@ -4478,7 +4478,7 @@ let pararVigilante = null;
 function actualizarVigilanteCapturas() {
   ventanasExcluidas.forEach(w => { if (w.isDestroyed()) ventanasExcluidas.delete(w); });
   if (ventanasExcluidas.size && !pararVigilante) pararVigilante = vigilarCapturas(alCambiarCaptura);
-  else if (!ventanasExcluidas.size && pararVigilante) { pararVigilante(); pararVigilante = null; capturaEnCurso = false; }
+  else if (!ventanasExcluidas.size && pararVigilante) { pararVigilante(); pararVigilante = null; if (capturaEnCurso) { capturaEnCurso = false; cristalesPausados(false); } }
 }
 
 ipcMain.handle('fuente-dxgi', (event) => {

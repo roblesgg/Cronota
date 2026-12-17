@@ -173,6 +173,7 @@ class CapturaDXGI {
 
   _duplicar() {
     soltar(this.duplicacion); this.duplicacion = null;
+    if (!this.salida1 || !this.dispositivo) return false;
     const d = [null];
     const hr = com(this.salida1, 'DuplicateOutput', this.dispositivo, d);
     if (hr < 0 || !d[0]) { this.error = hr >>> 0; return false; }
@@ -182,6 +183,8 @@ class CapturaDXGI {
 
   // Cambia la zona (si se mueve o cambia de tamaño la ventana).
   mover(rect) {
+    this.pedido = rect;
+    if (!this.desc) return;   // aún sin abrir (se está recuperando): se aplicará al abrir
     const r = this.desc.DesktopCoordinates;
     const x0 = Math.max(r.left, Math.floor(rect.x)), y0 = Math.max(r.top, Math.floor(rect.y));
     const x1 = Math.min(r.right, Math.ceil(rect.x + rect.w)), y1 = Math.min(r.bottom, Math.ceil(rect.y + rect.h));
@@ -231,9 +234,24 @@ class CapturaDXGI {
   // El fotograma más reciente que ya se pueda leer, o null si no hay nada nuevo. Sin esperar a la
   // GPU (llega con un fotograma de retraso); con `esperar`, la espera (para tenerlo ya).
   leer(esperar) {
-    if (!this.duplicacion && !this._duplicar()) return null;
-    this._capturar();
+    if (!this.duplicacion && !this._duplicar()) { this._fallo(); return null; }
+    if (this._capturar() === false) { this._fallo(); return null; }
+    this.fallos = 0;
     return this._recoger(!!esperar);
+  }
+
+  // 2.19.5: tras suspender, bloquear o reiniciarse la gráfica, el dispositivo D3D muere y
+  // DuplicateOutput falla para siempre: el cristal se quedaba con el último fondo. Tras unos
+  // fallos seguidos se rehace todo (dispositivo, salida y duplicación), como mucho cada 3 s.
+  _fallo() {
+    this.fallos = (this.fallos || 0) + 1;
+    if (this.fallos < 45 || Date.now() - (this.reabiertaEn || 0) < 3000) return;
+    this.reabiertaEn = Date.now();
+    const rect = this.pedido || this.zona;
+    this.cerrar();
+    this.desc = null; this.lecturas = null; this.zonaW = this.zonaH = 0;
+    try { if (rect && this._abrir(rect)) { this.fallos = 0; this.reaperturas = (this.reaperturas || 0) + 1; } }
+    catch (e) { console.warn('[captura-dxgi] reabrir:', e && e.message); }
   }
 
   // Si Windows ha pintado algo nuevo, se pide a la GPU que lo copie a la siguiente textura de la
@@ -242,8 +260,8 @@ class CapturaDXGI {
     const info = {}, rec = [null];
     const hr = com(this.duplicacion, 'AcquireNextFrame', 0, info, rec);
     if (hr === HR.WAIT_TIMEOUT) return;
-    if (hr === HR.ACCESS_LOST) { this._duplicar(); return; }   // UAC, cambio de resolución, pantalla completa...
-    if (hr < 0 || !rec[0]) return;
+    if (hr === HR.ACCESS_LOST) return this._duplicar() ? undefined : false;   // UAC, cambio de resolución, pantalla completa...
+    if (hr < 0 || !rec[0]) return false;
     try {
       // Solo interesa si cambió la imagen (no si solo se movió el ratón).
       if (!info.LastPresentTime || BigInt(info.LastPresentTime) === 0n) return;

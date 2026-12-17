@@ -348,7 +348,7 @@ function apagarCristal() {
   soltarNativa();
   if (habia) ipcRenderer.send('action', { type: 'fin-captura' });
 }
-function congelarVidrio(on) { if (vidrio) vidrio.congelar(on); }
+function congelarVidrio(on, sinLimite) { if (vidrio) vidrio.congelar(on, sinLimite); }
 // 2.19.1: dónde estaba la ventana cuando se conectó la imagen de la pantalla. La captura es de
 // UNA pantalla; si la ventana acaba en otra (p. ej. se creó en la de al lado y luego se colocó
 // en la suya), el cristal seguía enseñando el fondo de la primera. Con pantallas del mismo
@@ -457,7 +457,7 @@ function salir() {
   entrandoAhora = false;
   const mio = ++entrando;
   if (resizeState) endResize();
-  congelarVidrio(true);   // 2.8.5: el cristal se queda puesto (escondido no gasta: no hay fotogramas)
+  congelarVidrio(true, true);   // 2.8.5: el cristal se queda puesto (escondido no gasta: no hay fotogramas)
   root.classList.add('fuera');
   seguirForma(450);
   let avisado = false;
@@ -623,7 +623,7 @@ resizer.addEventListener('mousedown', (e) => {
   e.preventDefault();
   if (finAncho) finAncho();
   resizeState = { x: e.screenX, y: e.screenY, desde: tamActual, size: tamActual, view: currentView };
-  congelarVidrio(true);
+  congelarVidrio(true, true);
   panel.classList.add('sin-anim-ancho');
   avisarTam(tamActual, esVertical() ? window.innerWidth : window.innerHeight);
   // Con captura del puntero los eventos siguen llegando aunque el cursor salga de la tarjeta.
