@@ -2825,7 +2825,8 @@ function crearNota(p) {
   if (!p || (!String(p.texto || '').trim() && !(p.archivo && p.archivo.fichero))) return null;
   const lista = notas();
   const n = limpiarNota({ urgencia: '', seccion: null, color: null, recordatorio: null, hecha: false, x: 0, y: 0, ...p },
-    { id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), creada: Date.now(), avisada: false });
+    { id: (typeof p.id === 'string' && /^n[0-9a-z]{4,24}$/.test(p.id) && !lista.some(x => x.id === p.id)) ? p.id   // 2.19.6: la nota nueva ya trae su id (se guarda sola)
+      : 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), creada: Date.now(), avisada: false });
   n.texto = n.texto.trim();
   lista.push(n);   // la nueva, encima de las demás (el orden de la lista es el de apilado)
   saveData(); broadcastState();
