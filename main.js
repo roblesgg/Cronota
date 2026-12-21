@@ -829,8 +829,68 @@ function switchTask(taskId, backMinutes, subId, note) {
   // Pulsar el play de lo que ya está corriendo lo pausa; si es otra tarea u otra
   // subtarea de la misma tarea, se cambia a ella.
   const mismaSub = (state.activeSubId || null) === (subId || null);
-  if (state.activeTaskId === taskId && mismaSub) pauseActive();
-  else startTask(taskId, backMinutes, subId, note);
+  if (state.activeTaskId === taskId && mismaSub) { pauseActive(); return; }
+  // 2.19.6: si en el calendario hay algo apuntado AHORA (un bloque que no está en marcha, p. ej. una
+  // reunión), la tarea no empieza ya: espera a que acabe ese bloque y arranca justo entonces.
+  // Volver a darle al play de la que espera quita la espera.
+  const c = state.colaTarea;
+  if (c && c.taskId === taskId && (c.subId || null) === (subId || null)) { cancelarCola(); return; }
+  if (!backMinutes) {
+    const b = bloqueAhora(taskId, subId);
+    if (b) { ponerCola(taskId, subId, note, b); return; }
+  }
+  if (c) state.colaTarea = null;
+  startTask(taskId, backMinutes, subId, note);
+}
+
+// El bloque apuntado que ocupa este momento (con fin, sin estar en marcha); el de la propia tarea no cuenta.
+function bloqueAhora(taskId, subId) {
+  const ahora = Date.now(); let mejor = null;
+  state.tasks.forEach(t => {
+    if (t.deleted) return;
+    (t.entries || []).forEach(e => {
+      if (!e || e.end == null || e.start > ahora || e.end <= ahora + 30000) return;
+      if (t.id === taskId && (e.subId || null) === (subId || null)) return;
+      if (!mejor || e.end < mejor.entry.end) mejor = { task: t, entry: e };
+    });
+  });
+  return mejor;
+}
+function ponerCola(taskId, subId, note, b) {
+  const task = state.tasks.find(t => t.id === taskId);
+  if (!task) return;
+  state.colaTarea = { taskId, subId: subId || null, note: (note || '').trim().slice(0, 500) || null, bloque: { taskId: b.task.id, start: b.entry.start }, hasta: b.entry.end };
+  saveData(); broadcastState();
+  const hora = new Date(b.entry.end).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  try { avisoSimple('«' + task.name + '» empieza a las ' + hora, 'Cuando acabe «' + (b.entry.nameAtTime || b.task.name) + '», que está apuntada ahora. Lo ves debajo en el calendario.'); } catch {}
+}
+function cancelarCola() {
+  if (!state.colaTarea) return;
+  state.colaTarea = null;
+  saveData(); broadcastState();
+}
+function empezarColaYa() {
+  const c = state.colaTarea; if (!c) return;
+  state.colaTarea = null;
+  startTask(c.taskId, 0, c.subId, c.note);
+}
+function vigilarCola() {
+  const c = state.colaTarea;
+  if (!c) return;
+  const task = state.tasks.find(t => t.id === c.taskId && !t.deleted);
+  if (!task || Date.now() - c.hasta > 12 * 3600000) { cancelarCola(); return; }
+  // Si el bloque se ha alargado o acortado, manda su fin de ahora (si se ha borrado, ya).
+  const bt = state.tasks.find(t => t.id === c.bloque.taskId && !t.deleted);
+  const be = bt && (bt.entries || []).find(e => e && e.start === c.bloque.start && e.end != null);
+  if (be && be.end !== c.hasta) { c.hasta = be.end; saveData(); broadcastState(); }
+  if (be && Date.now() < c.hasta) return;
+  // Justo detrás hay otro apuntado: espera también a ese.
+  const otro = bloqueAhora(c.taskId, c.subId);
+  if (otro) { c.bloque = { taskId: otro.task.id, start: otro.entry.start }; c.hasta = otro.entry.end; saveData(); broadcastState(); return; }
+  state.colaTarea = null;
+  fotoAntesDe('empezar-en-cola');
+  const atras = be ? Math.max(0, (Date.now() - c.hasta) / 60000) : 0;   // empieza a la hora en que acabó el bloque
+  startTask(c.taskId, atras > 0.05 ? atras : 0, c.subId, c.note);
 }
 
 // ── Subtareas ────────────────────────────────────────────────────────────────
@@ -3626,6 +3686,7 @@ function getSerializableState() {
     activeTaskId: state.activeTaskId,
     activeSubId: state.activeSubId || null,
     esperaEntrada: state.esperaEntrada || null,   // 2.19.2: bloque que empieza a contar a su hora
+    colaTarea: state.colaTarea || null,   // 2.19.6: tarea que empieza al acabar lo apuntado ahora
     todayTotal: totalTodaySeconds(),
     settings,
     trashRetentionDays: TRASH_RETENTION_DAYS,
@@ -3719,7 +3780,7 @@ function broadcastState(opts) {
 // Antes de cada cambio en tareas, entradas o secciones se guarda una foto del estado. Los
 // cambios seguidos del mismo tipo (p. ej. estirar un bloque varias veces) van en una sola.
 const ACCIONES_DESHACIBLES = new Set([
-  'start-task', 'add-subtask', 'add-subtask-and-start', 'rename-subtask', 'delete-subtask', 'pause',
+  'cola-cancelar', 'cola-empezar-ya', 'start-task', 'add-subtask', 'add-subtask-and-start', 'rename-subtask', 'delete-subtask', 'pause',
   'switch-task', 'restart-task-with-note', 'resume-entry', 'create-task', 'update-task-meta',
   'set-task-memo', 'delete-task', 'restore-task', 'purge-task', 'edit-task-color', 'rename-task',
   'set-active-note', 'archive-task', 'unarchive-task', 'create-group', 'rename-group', 'delete-group',
@@ -3790,6 +3851,8 @@ ipcMain.on('action', (event, { type, payload }) => {
     case 'resume-entry':  resumeEntry(payload.taskId, payload.entryIndex); break;
     case 'esperar-entrada': esperarEntrada(payload.taskId, payload.entryIndex); break;   // 2.19.2
     case 'cancelar-espera': cancelarEspera(); break;
+    case 'cola-cancelar': cancelarCola(); break;
+    case 'cola-empezar-ya': empezarColaYa(); break;
     case 'create-task': {
       const id = createTask(payload.name, payload.color, {
         taskType: payload.taskType,
@@ -5004,6 +5067,8 @@ app.whenReady().then(() => {
   setInterval(vigilarReunionesPlaneadas, 20000);   // 2.12
   setInterval(vigilarEspera, 2000);   // 2.19.2
   vigilarEspera();
+  setInterval(vigilarCola, 2000);   // 2.19.6
+  vigilarCola();
   // No molestar se apaga solo al vencer: dndActive() lo caduca y avisa a las vistas.
   setInterval(() => { if (settings.dndUntil) dndActive(); }, 30000);
 

@@ -378,6 +378,15 @@
   .task-block.running { outline:1.5px solid var(--danger);outline-offset:1px; }
   /* 2.19.2: bloque que empezará a contar a su hora («Empezar a las HH:MM») */
   .task-block.en-espera { outline:1.5px dashed var(--danger);outline-offset:1px; }
+  /* 2.19.6: la tarea que empieza al acabar el bloque apuntado, colgando debajo de él */
+  .cola-siguiente { position:absolute;left:4px;right:4px;height:22px;z-index:6;display:flex;align-items:center;gap:6px;padding:0 4px 0 8px;
+    border-radius:7px;border:1.5px dashed var(--c);background:color-mix(in srgb, var(--c) 16%, var(--bg-card, #1c1c22));color:var(--text-primary);
+    font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;animation:colaEntra .28s cubic-bezier(.2,.9,.3,1.2); }
+  .cola-siguiente .cs-txt { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis; }
+  .cola-siguiente .cs-txt b { color:var(--c); }
+  .cola-siguiente button { border:0;border-radius:5px;padding:2px 6px;font:inherit;font-size:10.5px;cursor:pointer;background:rgba(255,255,255,.1);color:inherit; }
+  .cola-siguiente button:hover { background:rgba(255,255,255,.2); }
+  @keyframes colaEntra { from { opacity:0;transform:translateY(-6px) } }
   .task-block.selected { outline:2px solid var(--accent); outline-offset:1px; z-index:4; }
   .task-block.moving { opacity:.35; cursor:grabbing !important; }
   .task-block.move-ghost {
@@ -929,6 +938,7 @@ function calendarStructuralSignature(state) {
   const st = state.settings || {};
   parts.push('d:' + (state.outlookDescartadas || []).join(','));   // 2.12: descartar / Ctrl+Z repinta al momento
   parts.push('w:' + JSON.stringify(state.esperaEntrada || null));   // 2.19.2: bloque en espera (borde a rayas)
+  parts.push('q:' + JSON.stringify(state.colaTarea || null));   // 2.19.6: la que va después
   parts.push(JSON.stringify(st.weekOverrides || {}));
   parts.push(JSON.stringify(st.weekDays || {}));
   return parts.join("|");
@@ -2016,7 +2026,9 @@ function renderDayEntries(col, date) {
         (entry.subNameAtTime ? ` · ${entry.subNameAtTime}` : '');
       const memoTip = (task && (task.memo || '').trim()) ? ('\nTarea: ' + task.memo.trim()) : '';
       block._tip = (entry.note ? (entryName + '\nNota: ' + entry.note) : entryName) + memoTip
-        + (enEspera ? '\nEmpieza a contar a las ' + horaCorta(entry.start) : '');
+        + (enEspera ? '\nEmpieza a contar a las ' + horaCorta(entry.start) : '')
+        + (currentState && currentState.colaTarea && currentState.colaTarea.bloque && currentState.colaTarea.bloque.taskId === task.id && currentState.colaTarea.bloque.start === entry.start
+          ? '\nAl acabar empieza «' + ((currentState.tasks.find(t => t.id === currentState.colaTarea.taskId) || {}).name || '') + '»' : '');
       // 2.19: la que está en marcha dice también cuánto lleva (se calcula al pasar el ratón).
       if (entry.end == null) {
         const base = block._tip;
@@ -2083,6 +2095,25 @@ function renderDayEntries(col, date) {
       if (entry.outlookId) block.appendChild(marcaOutlook(entry.start));   // 2.12: viene de una reunión de Outlook; el iconito abre ese día
       { const ma = marcaAviso('e:' + task.id + ':' + entry.start); if (ma) block.appendChild(ma); }   // 2.17: tiene aviso
       col.appendChild(block);
+      // 2.19.6: si hay una tarea esperando a que acabe este bloque, se cuelga debajo.
+      const cola = currentState && currentState.colaTarea;
+      if (cola && entry.end != null && to === e && cola.bloque && cola.bloque.taskId === task.id && cola.bloque.start === entry.start) {
+        const sig = currentState.tasks.find(t => t.id === cola.taskId);
+        if (sig) {
+          const sub = cola.subId ? (sig.subtasks || []).find(x => x.id === cola.subId) : null;
+          const ind = document.createElement('div');
+          ind.className = 'cola-siguiente';
+          ind.style.top = (endH * ROW_H + 2) + 'px';
+          ind.style.setProperty('--c', sig.color || '#8ec5ff');
+          ind.innerHTML = '<span class="cs-txt">▶ ' + horaCorta(entry.end) + ' · <b></b></span><button type="button" data-a="ya" title="Empezarla ahora">Ya</button><button type="button" data-a="no" title="Quitar la espera">✕</button>';
+          ind.querySelector('b').textContent = sig.name + (sub ? ' · ' + sub.name : '');
+          ind.title = 'Empieza sola cuando acabe «' + entryName + '»';
+          ind.addEventListener('mousedown', (ev) => ev.stopPropagation());
+          ind.querySelector('[data-a="ya"]').onclick = (ev) => { ev.stopPropagation(); ipcRenderer.send('action', { type: 'cola-empezar-ya' }); };
+          ind.querySelector('[data-a="no"]').onclick = (ev) => { ev.stopPropagation(); ipcRenderer.send('action', { type: 'cola-cancelar' }); };
+          col.appendChild(ind);
+        }
+      }
       // 2.12: la tarjeta nueva de una reunión sale de su gota (la gota se disuelve encima).
       if (gotaPendiente && entry.outlookId === gotaPendiente.id && Date.now() - gotaPendiente.t < 6000) {
         const g = gotaPendiente; gotaPendiente = null;
