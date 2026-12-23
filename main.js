@@ -392,6 +392,14 @@ WHATS_NEW['2.19.5'] = { title: 'Novedades de Cronota 2.19.5', steps: [
   { icon:'spark', title:'El cristal ya no se queda pillado',
     text:'Después de suspender o bloquear el PC, el fondo translúcido del panel podía quedarse congelado. Ahora se recupera solo.' },
 ] };
+WHATS_NEW['2.19.6'] = { title: 'Novedades de Cronota 2.19.6', steps: [
+  { icon:'calendar', title:'La siguiente tarea espera su turno',
+    text:'Si tienes algo apuntado ahora en el calendario y le das al play de otra tarea, espera a que acabe y empieza sola. La ves debajo del bloque, con «Ya» para empezarla en el momento y una ✕ para quitar la espera.' },
+  { icon:'folder', title:'Las notas se guardan solas',
+    text:'Ya no hay que darle a Guardar. Con doble clic seleccionas una palabra y con triple clic la línea entera, y la negrita y los demás estilos funcionan también con varias líneas a la vez.' },
+  { icon:'spark', title:'Más detalles en el calendario',
+    text:'Al pasar el ratón por la tarea en marcha ves el tiempo contando, y las tarjetas cortas enseñan más nombre. Además, al meter una tarea en una sección con paleta, toma un color de esa paleta.' },
+] };
 const TRASH_RETENTION_DAYS = 30;   // cuánto tiempo se puede restaurar una tarea desde la papelera
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
