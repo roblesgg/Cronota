@@ -13,8 +13,8 @@ const fs = require('fs');
 const path = require('path');
 
 const htmls = fs.readdirSync('src').filter(f => f.endsWith('.html')).map(f => path.join('src', f));
-const js = ['main.js', 'sync.js', 'themes.js', 'palettes.js', 'migracion-store.js', 'src/shared.js', 'src/calendar-dnd.js',
-            'src/glass.js', 'src/bocadillo.js', 'src/radial.js'].filter(f => fs.existsSync(f));
+// Todos los de la app: los de la raíz y los de src (una lista a mano se quedó sin nube.js).
+const js = [...fs.readdirSync('.'), ...fs.readdirSync('src').map(f => 'src/' + f)].filter(f => f.endsWith('.js'));
 
 const pasos = [
   ['sintaxis de los .js', [...js.flatMap(f => ['--check', f])], true],

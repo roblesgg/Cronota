@@ -408,6 +408,16 @@ WHATS_NEW['2.19.7'] = { title: 'Novedades de Cronota 2.19.7', steps: [
   { icon:'folder', title:'Notas largas y Ctrl+Z',
     text:'Las notas largas ya no se cortan, y Ctrl+Z en Notas deshace los cambios de uno en uno.' },
 ] };
+WHATS_NEW['2.19.8'] = { title: 'Novedades de Cronota 2.19.8', steps: [
+  { icon:'spark', title:'Dos PC, una sola tarea',
+    text:'Si apagas o suspendes un PC y sigues con la tarea en el otro, ya no se para. Si no la sigue nadie, acaba a la hora en que la dejaste. Al encender un PC, Cronota lo comprueba durante unos minutos.' },
+  { icon:'bar', title:'Horas que cuadran',
+    text:'Lo que tienes apuntado para más tarde ya no suma en «Hoy», y empezar una tarea sobre su propio bloque del calendario no cuenta el rato dos veces.' },
+  { icon:'calendar', title:'Calendario más preciso',
+    text:'Al estirar un bloque por un borde solo cambia esa hora, y se puede coger por todo el borde. Al soltar una tarea donde no cabe, va al hueco libre más cercano.' },
+  { icon:'pencil', title:'Notas con deshacer',
+    text:'Ctrl + Z y Ctrl + Y funcionan mientras escribes en una nota. Y los símbolos y los estilos combinados se quedan como los pones.' },
+] };
 const TRASH_RETENTION_DAYS = 30;   // cuánto tiempo se puede restaurar una tarea desde la papelera
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
@@ -555,10 +565,12 @@ let settings = {
   silenciarEnLlamada: true,   // 2.12: sin avisos mientras alguna app use el micrófono (una llamada)
   nube: '',              // 2.14: 'onedrive' | 'gdrive' | '' (sin sincronizar). Ver nube.js
   nubeVersion: 0,        // marca del último archivo de la nube que este PC conoce
+  nubeOtro: 0,           // 2.19.8: última señal que se ha visto de otro PC (ver nube.js)
   nubeVisto: {},         // 2.19.7: lo último que se ha visto de cada PC (ver nube.js)
   nubeAntes: {},         // 2.19.7: { 'servicio|carpeta': { version, visto } } por si vuelves a una de antes
   nubeUltima: 0,         // 2.19.7: el último archivo que se conocía antes de cambiar de nube
   nubePendiente: false,  // hay cambios de aquí sin subir todavía
+  nubeJuntar: false,     // 2.19.8: y se hicieron sin encontrar la carpeta: se juntan con lo de la nube
   ultimoLatido: 0,       // 2.13: última vez que la app estaba viva (ver repararCierreDeGolpe)
 };
 
@@ -661,7 +673,7 @@ function saveDataRaw() {
 function saveData() {
   if (usandoCaja && cajaClave && Array.isArray(cajaNotasMem) && state.cajaFuerte) state.cajaFuerte = { ...state.cajaFuerte, ...cajaCifrar(cajaClave, cajaNotasMem) };
   saveDataRaw();
-  if (nubeSync) nubeSync.cambioLocal();   // 2.14: a la carpeta de OneDrive / Google Drive
+  if (nubeSync) { nubeSync.cambioLocal(); marcarPC(); }   // 2.14: a la carpeta de OneDrive / Google Drive
 }
 
 // 2.14.1: ajustes que viajan con la sincronización. Los de cada pantalla o PC (barra, tamaños,
@@ -699,7 +711,7 @@ function saveSettings() {
 function totalSecondsForTask(task) {
   let total = 0;
   for (const entry of task.entries) {
-    total += ((entry.end || Date.now()) - entry.start);
+    total += Math.max(0, Math.min(entry.end || Date.now(), Date.now()) - entry.start);   // 2.19.8: lo apuntado para más tarde aún no cuenta
   }
   return Math.floor(total / 1000);
 }
@@ -708,7 +720,7 @@ function todaySecondsForTask(task) {
   const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
   let total = 0;
   for (const entry of task.entries) {
-    const entryEnd = entry.end || Date.now();
+    const entryEnd = Math.min(entry.end || Date.now(), Date.now());
     if (entryEnd < startOfDay.getTime()) continue;
     const from = Math.max(entry.start, startOfDay.getTime());
     total += Math.max(0, entryEnd - from);
@@ -722,7 +734,7 @@ function secondsForSub(task, subId, desde) {
   let total = 0;
   for (const entry of task.entries) {
     if ((entry.subId || null) !== (subId || null)) continue;
-    const fin = entry.end || Date.now();
+    const fin = Math.min(entry.end || Date.now(), Date.now());
     if (desde != null && fin < desde) continue;
     total += Math.max(0, fin - (desde != null ? Math.max(entry.start, desde) : entry.start));
   }
@@ -811,16 +823,24 @@ function toggleDockMode() {
 }
 
 // ── Acciones ─────────────────────────────────────────────────────────────────
+// Lo que corre se corta a esa hora (no a la de ahora), para no contar dos veces el mismo rato. Si
+// empezó después, no se toca: se para ahora, como siempre.
+function cortarEnCurso(desde) {
+  const e = entradaEnCurso(getActiveTask());
+  if (e && desde > e.start && desde < Date.now()) e.end = desde;
+}
+
 function startTask(taskId, backMinutes, subId, note) {
-  pauseActive();
   const task = state.tasks.find(t => t.id === taskId);
+  const start = backMinutes ? Date.now() - backMinutes * 60000 : Date.now();
+  if (task) cortarEnCurso(start);   // 2.19.8: «empecé hace 30 min» con otra en marcha
+  pauseActive();
   if (!task) return;
   // 2.19.7: empezar otra cosa a mano quita la que esperaba (si no, luego la cortaba); empezar la del bloque al que espera, no.
   if (state.colaTarea && state.colaTarea.bloque.taskId !== taskId) state.colaTarea = null;
   const sub = subId ? (task.subtasks || []).find(x => x.id === subId) : null;
   state.activeTaskId = taskId;
   state.activeSubId = sub ? sub.id : null;
-  const start = backMinutes ? Date.now() - backMinutes * 60000 : Date.now();
   // nameAtTime: "foto" del nombre de la tarea al crear la entrada. El calendario es
   // un registro de lo que pasó, así que si luego renombras la tarea esta entrada no
   // cambia con ella (solo las que se creen después, con el nombre nuevo). La subtarea
@@ -828,7 +848,22 @@ function startTask(taskId, backMinutes, subId, note) {
   const entry = { start, end: null, nameAtTime: task.name };
   if (sub) { entry.subId = sub.id; entry.subNameAtTime = sub.name; }
   // Al continuar desde una entrada anterior se hereda su nota: sigues en lo mismo.
-  const n = (note || '').trim().slice(0, 500);
+  const notas = [(note || '').trim()];
+  // 2.19.8: un bloque suyo apuntado para este rato no se queda debajo contando también: si ya había
+  // empezado se corta aquí; si empieza a la vez (o dentro), es este mismo.
+  const cola = state.colaTarea;   // la que esperaba a ese bloque espera ahora a este rato
+  let seguirCola = false;
+  task.entries = task.entries.filter(e => {
+    if (!e || e.end == null || (e.subId || null) !== (state.activeSubId || null) || e.end <= start || e.start > Date.now()) return true;
+    if (cola && cola.bloque.taskId === taskId && cola.bloque.start === e.start) seguirCola = true;
+    if (e.start < start - 60000) { e.end = start; return true; }
+    entry.start = Math.min(entry.start, e.start);
+    if (e.note && !notas.includes(e.note)) notas.push(e.note);
+    if (e.outlookId && !entry.outlookId) entry.outlookId = e.outlookId;
+    return false;
+  });
+  if (seguirCola) cola.bloque = { taskId, start: entry.start };
+  const n = notas.filter(Boolean).join(' · ').slice(0, 500);
   if (n) entry.note = n;
   task.entries.push(entry);
   saveData(); broadcastState(); resetReminderTimer();
@@ -858,11 +893,13 @@ function pauseActive() {
 // Nota rápida sobre la tarea que está corriendo AHORA MISMO (desde el panel principal),
 // para poder anotar sin querer que "formación" de hoy es en concreto un vídeo de sales.
 // Se guarda en la propia entrada en curso, así que ya se ve reflejada en el calendario.
-function setActiveEntryNote(note) {
-  const task = getActiveTask();
+// 2.19.8: el Dashboard dice de qué rato es la nota (taskId y start): si entre tanto ha cambiado lo que
+// está en marcha, la nota va al rato en el que se escribió y no al nuevo.
+function setActiveEntryNote(note, taskId, start) {
+  const task = taskId ? state.tasks.find(t => t.id === taskId) : getActiveTask();
   if (!task) return;
-  const last = entradaEnCurso(task);
-  if (!last || last.end) return;
+  const last = start != null ? task.entries.find(e => e.start === start) : entradaEnCurso(task);
+  if (!last || (start == null && last.end)) return;
   const n = (note || '').trim().slice(0, 500);
   if (n) last.note = n; else delete last.note;
   saveData(); broadcastState();
@@ -927,7 +964,23 @@ function noEmpezada(taskId, en) {
   const hora = new Date(en).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
   if (t) try { avisoSimple('«' + t.name + '» no ha empezado', 'Tocaba a las ' + hora + ' y el equipo estaba dormido o Cronota cerrada. Dale al play si estás con ella.', { duracion: 30000 }); } catch {}
 }
+// 2.19.8: play a las 9:55 con un bloque suyo apuntado a las 10:00: al llegar su hora es este mismo rato
+// (si no, contaban los dos). Los de Outlook y el que se espera a su hora tienen su propio camino.
+function juntarBloquePropio() {
+  const task = getActiveTask(), r = entradaEnCurso(task);
+  if (!r) return;
+  const ahora = Date.now(), esp = state.esperaEntrada;
+  const b = task.entries.find(e => e && e !== r && e.end != null && !e.outlookId && (e.subId || null) === (r.subId || null)
+    && e.start > r.start && e.start <= ahora && e.end > ahora - 60000 && !(esp && esp.taskId === task.id && esp.start === e.start));
+  if (!b) return;
+  if (b.note && !(r.note || '').includes(b.note)) r.note = [r.note, b.note].filter(Boolean).join(' · ').slice(0, 500);
+  const c = state.colaTarea;
+  if (c && c.bloque.taskId === task.id && c.bloque.start === b.start) c.bloque.start = r.start;
+  task.entries.splice(task.entries.indexOf(b), 1);
+  saveData(); broadcastState();
+}
 function vigilarCola() {
+  juntarBloquePropio();
   const dormido = haDormido('cola');
   const c = state.colaTarea;
   if (!c) return;
@@ -1146,7 +1199,7 @@ function deleteTask(taskId) {
 // las entradas del calendario se quedan exactamente como estaban.
 function unarchiveTask(taskId) {
   const task = state.tasks.find(t => t.id === taskId);
-  if (!task || !task.archived) return;
+  if (!task || (!task.archived && !task.groupId)) return;   // 2.19.8: una sin guardar también puede tener sección
   task.archived = false;
   task.groupId = null;
   saveData(); broadcastState();
@@ -1395,8 +1448,22 @@ function editEntry(taskId, entryIndex, startMs, endMs, note, name, subId) {
   // la nota: es propia de ESTA entrada, así que no toca el resto de veces que se ha
   // hecho la misma tarea. El nombre (nameAtTime) también es solo de esta entrada: no
   // renombra la tarea ni cambia otras entradas (para eso, doble clic en el panel).
-  if (startMs !== undefined && startMs !== null) e.start = startMs;
-  if (endMs !== undefined) e.end = endMs;
+  const ahora = Date.now();
+  const corria = state.activeTaskId === taskId && entradaEnCurso(task) === e;
+  const inicioAntes = e.start, sigueAbierta = e.end == null && endMs == null;
+  if (startMs !== undefined && startMs !== null) e.start = sigueAbierta ? Math.min(startMs, ahora) : startMs;
+  // La que espera a este rato lo busca por su inicio: que no crea que se ha borrado.
+  if (corria && state.colaTarea && state.colaTarea.bloque.taskId === taskId && state.colaTarea.bloque.start === inicioAntes && e.start <= ahora) state.colaTarea.bloque.start = e.start;
+  // 2.19.8: ponerle fin a la que está en marcha la para, y quitárselo a una cerrada la pone en marcha
+  // (antes la hoja cambiaba y el panel seguía creyendo lo de antes). Una que aún no ha llegado, no.
+  let reabrir = false;
+  if (endMs !== undefined && endMs !== null) e.end = endMs;
+  else if (endMs === null && e.end != null && e.start <= ahora) {
+    const cola = state.colaTarea;
+    if (cola && !(cola.bloque.taskId === taskId && cola.bloque.start === e.start)) state.colaTarea = null;
+    pauseActive();
+    e.end = null; reabrir = true;
+  }
   if (note !== undefined) {
     const n = (note || '').trim().slice(0, 500);
     if (n) e.note = n; else delete e.note;
@@ -1412,18 +1479,21 @@ function editEntry(taskId, entryIndex, startMs, endMs, note, name, subId) {
     if (sub) { e.subId = sub.id; e.subNameAtTime = sub.name; }
     else { delete e.subId; delete e.subNameAtTime; }
     // Si se le quita la subtarea a la entrada en curso, el panel tiene que enterarse.
-    if (state.activeTaskId === taskId && entryIndex === task.entries.length - 1 && !e.end) {
+    if (corria && e.end == null) {
       state.activeSubId = sub ? sub.id : null;
     }
   }
+  if (corria && e.end != null) { state.activeTaskId = null; state.activeSubId = null; }
+  if (reabrir) { state.activeTaskId = taskId; state.activeSubId = e.subId || null; }
   saveData(); broadcastState();
+  if (reabrir || (corria && e.end != null)) resetReminderTimer();
 }
 
 function deleteEntry(taskId, entryIndex) {
   const task = state.tasks.find(t => t.id === taskId);
   if (!task || !task.entries[entryIndex]) return;
   task.entries.splice(entryIndex, 1);
-  if (state.activeTaskId === taskId && !task.entries.some(e => !e.end)) state.activeTaskId = null;
+  if (state.activeTaskId === taskId && !task.entries.some(e => !e.end)) { state.activeTaskId = null; state.activeSubId = null; }
   saveData(); broadcastState();
 }
 
@@ -1448,15 +1518,24 @@ function addCalendarEntry(taskId, newTaskName, newTaskColor, startMs, endMs, not
     if (!sub) { sub = { id: `${Date.now()}-${task.subtasks.length}`, name: nuevaSub }; task.subtasks.push(sub); }
     subId = sub.id;
   }
-  const entry = { start: startMs, end: endMs || null, nameAtTime: task.name };
+  // 2.19.8: sin hora de fin es «en curso»: pasa a ser lo que está en marcha y lo de antes se corta a
+  // esa hora (antes corrían las dos). Una que empieza más tarde no puede estar en curso: media hora.
+  const enCurso = !endMs && startMs <= Date.now();
+  const entry = { start: startMs, end: enCurso ? null : (endMs || startMs + 30 * 60000), nameAtTime: task.name };
   const n = (note || '').trim().slice(0, 500);
   if (n) entry.note = n;
   if (subId) {
     const sub = (task.subtasks || []).find(x => x.id === subId);
     if (sub) { entry.subId = sub.id; entry.subNameAtTime = sub.name; }
   }
+  if (enCurso) {
+    cortarEnCurso(startMs); pauseActive();
+    state.colaTarea = null;
+    state.activeTaskId = task.id; state.activeSubId = entry.subId || null;
+  }
   task.entries.push(entry);
   saveData(); broadcastState();
+  if (enCurso) resetReminderTimer();
 }
 
 // 2.12: añadir una reunión de Outlook (decidido con Álvaro el 18-11-2026):
@@ -1710,7 +1789,7 @@ function showDockContextMenu() {
         label: etiqueta,
         type: 'radio',
         checked: (settings.dockAnchor || 'right') === v,
-        click: () => { settings.dockAnchor = v; saveSettings(); positionDock(); syncDockBounds(); },
+        click: () => { settings.dockAnchor = v; saveSettings(); positionDock(); syncDockBounds(); mandarAjustes(); },
       })),
     },
     { type: 'separator' },
@@ -3170,7 +3249,7 @@ ipcMain.handle('notas-archivos', async (_e, p) => {
         const fichero = Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + '-' + nombre.replace(/[^\w.\- ]+/g, '_');
         await fs.promises.copyFile(ruta, path.join(carpetaArchivosNotas(), fichero));
         const mini = await miniaturaDe(ruta);
-        const n = limpiarNota({ texto: '', urgencia: '', seccion: p.seccion || null, color: null, recordatorio: null, hecha: false, x: (Number(p.x) || 0) + k * 32, y: (Number(p.y) || 0) + k * 32,
+        const n = limpiarNota({ texto: '', urgencia: '', seccion: p.seccion || null, pizarra: p.pizarra || null, color: null, recordatorio: null, hecha: false, x: (Number(p.x) || 0) + k * 32, y: (Number(p.y) || 0) + k * 32,
           archivo: { fichero, nombre, tamano: st.size, ext: path.extname(nombre).slice(1), ...mini } },
           { id: 'n' + Date.now().toString(36) + k + Math.random().toString(36).slice(2, 5), creada: Date.now(), avisada: false });
         n.texto = '';
@@ -3775,6 +3854,11 @@ function sendToAllFrames(win, channel, payload) {
   } catch {}
 }
 
+// 2.19.8: Ajustes abierto (casi siempre dentro de la ventana o del panel): que enseñe lo cambiado fuera de él.
+function mandarAjustes() {
+  [settingsWin, dockPanelWin, mainWin].forEach(w => sendToAllFrames(w, 'settings', { ...settings, appVersion: app.getVersion(), isStore: IS_STORE, versionNueva }));
+}
+
 function sendStateToWindow(win) {
   if (!win || win.isDestroyed()) return;
   sendToAllFrames(win, 'state', getSerializableState());
@@ -3954,7 +4038,7 @@ ipcMain.on('action', (event, { type, payload }) => {
     case 'purge-task':    purgeTask(payload.taskId); break;
     case 'edit-task-color': editTaskColor(payload.taskId, payload.color); break;
     case 'rename-task':   renameTask(payload.taskId, payload.name); break;
-    case 'set-active-note': setActiveEntryNote(payload.note); break;
+    case 'set-active-note': setActiveEntryNote(payload.note, payload.taskId, payload.start); break;
     case 'archive-task':  archiveTask(payload.taskId, payload.groupId, payload.groupName); break;
     case 'unarchive-task': unarchiveTask(payload.taskId); break;
     case 'create-group':  createGroup(payload.name); break;
@@ -3993,7 +4077,10 @@ ipcMain.on('action', (event, { type, payload }) => {
       if (typeof p.leaveTime === 'string') settings.leaveTime = p.leaveTime;
       if (p.leaveDays && typeof p.leaveDays === 'object') settings.leaveDays = p.leaveDays;
       settings.leaveAutoStop = !!p.leaveAutoStop;
-      leaveNotifiedOn = null;   // cambiar la hora vuelve a habilitar el aviso de hoy
+      // Cambiar la hora vuelve a habilitar el aviso de hoy. 2.19.8: pero una hora que ya había pasado
+      // al ponerla se da por atendida: si no, paraba la tarea y recortaba lo trabajado desde entonces.
+      const corriendo = entradaEnCurso(getActiveTask());
+      leaveNotifiedOn = corriendo ? primeraSalidaPasada(corriendo.start) : null;
       saveSettings(); broadcastState();
       startLeaveWatcher();
       break;
@@ -4318,6 +4405,7 @@ ipcMain.on('action', (event, { type, payload }) => {
         settings.dockDisplayKey = elegida ? displayKey(elegida) : null;
       }
       saveSettingsSoon();   // los deslizadores disparan esto muchas veces por segundo
+      if (!preview) mandarAjustes();   // viene de arrastrar la barra, no de Ajustes
       if (settings.dockMode) { createDock(); positionDock(); syncDockBounds(); }   // sync: el panel, por si la píldora cambió de pantalla
       // Con el panel abierto la barrita se oculta; al ajustarla hay que verla.
       if (preview && dockWin && !dockWin.isDestroyed()) {
@@ -4746,10 +4834,16 @@ ipcMain.handle('capture-region', async (event) => {
 });
 
 function startTick() {
+  let vuelta = 0;
   tickTimer = setInterval(() => {
     // broadcastState ya actualiza la bandeja: llamarla también aquí era hacerlo doble.
     if (state.activeTaskId) broadcastState({ tic: true });
-    else updateTrayTitle();
+    else {
+      updateTrayTitle();
+      // 2.19.8: sin nada en marcha, el bloque apuntado que está pasando ahora también va sumando.
+      const ahora = Date.now();
+      if (++vuelta % 30 === 0 && state.tasks.some(t => !t.deleted && (t.entries || []).some(e => e && e.end != null && e.start <= ahora && e.end > ahora - 90000))) broadcastState({ tic: true });
+    }
   }, 1000);
 }
 
@@ -4917,17 +5011,20 @@ function avisarNube() {
 function arrancarNube() {
   try {
     nubeSync = nube.crear({
-      getEstado: () => state,
+      getEstado: () => estadoParaNube(),
       aplicar: (datos) => {
         fotoAntesDe('nube');   // Ctrl+Z vuelve a lo de antes
         // 2.16: si la caja fuerte cambia desde otro PC, se cierra la de aquí (para no pisar lo de allí).
         if (datos.cajaFuerte !== undefined && (datos.cajaFuerte && datos.cajaFuerte.datos) !== (state.cajaFuerte && state.cajaFuerte.datos)) cajaCerrar();
+        const antes = claveActiva();
         state = { ...state, ...datos };
         if (!Array.isArray(state.groups)) state.groups = [];
+        vieneDeNube(antes);
         saveDataRaw(); broadcastState(); resetReminderTimer();
       },
       ajustes: () => settings,
       guardar: () => saveSettingsSoon(),
+      ficheroBase: path.join(app.getPath('userData'), 'nube-base.json'),   // 2.19.8: solo mientras no aparece la carpeta de la nube
       ajustesParaSubir: () => { const a = ajustesQueViajan(); firmaAjustesNube = JSON.stringify(a); return a; },
       archivos: {   // 2.16: los archivos de las notas
         subir: (dir) => copias.copiarArchivosNotas(carpetaArchivosNotas(), dir, copias.ficherosEnNotas(state)),
@@ -4939,6 +5036,7 @@ function arrancarNube() {
     });
     firmaAjustesNube = JSON.stringify(ajustesQueViajan());   // 2.14.1: punto de partida
     nubeSync.arrancar();
+    if (reparadaSola) nubeSync.cambioLocal(true);
   } catch {}
 }
 // 2.14.1: los ajustes que llegan de otro PC se ponen al momento, sin reiniciar.
@@ -4961,7 +5059,7 @@ function aplicarAjustesDeOtroPC(remotos) {
   try { startEyeCareTimer(eyeAntes !== settings.eyeCareEnabled + '|' + settings.eyeCareEvery); } catch {}
   broadcastState();
   // Ajustes abierto: que enseñe lo nuevo (si no, al tocar algo guardaría lo de antes encima).
-  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings', { ...settings, appVersion: app.getVersion(), isStore: IS_STORE, versionNueva });
+  mandarAjustes();
 }
 // ── Iniciar con Windows (2.19.2) ─────────────────────────────────────────────────
 // En la Store, Cronota arranca con Windows por la tarea de inicio del paquete (StartupTask,
@@ -5062,7 +5160,7 @@ ipcMain.on('nube', (_e, p) => {
   } else if (accion === 'quitar') {
     nubeSync.parar();
     guardarNubeAntes();
-    settings.nube = ''; settings.nubePendiente = false; saveSettings();
+    settings.nube = ''; settings.nubePendiente = false; settings.nubeJuntar = false; saveSettings();
     nubeSync.arrancar();
   } else if (accion === 'carpeta') {
     // 2.14.5: elegir la carpeta dentro de OneDrive / Google Drive. Tiene que estar dentro.
@@ -5240,10 +5338,22 @@ app.on('window-all-closed', e => e.preventDefault());
 //   - al cerrar sesión o apagar, Windows avisa a cada ventana ('session-end') y se para ahí;
 //   - si la app se cierra de golpe (se va la luz, se cuelga), cada minuto se apunta que sigue
 //     viva, y al volver a abrirla la tarea se para en ese último minuto y se avisa.
+// 2.19.8: con Cronota en dos PC, si estás usando el otro no se para: sigue allí.
+function pararAlSalir() {
+  if (espera) {
+    // Aún mirando el otro PC: si has cambiado algo se sube, así que se decide ya; si no, queda apuntado
+    // (paradaSinSubir) y lo termina el primero que se encienda, sin subir una hora que no es segura.
+    if (settings.nubePendiente || state.activeTaskId) terminarEspera();
+  }
+  const e = entradaEnCurso(getActiveTask());
+  if (!(e && nubeSync && nubeSync.uso(e).enUso)) pauseActive();
+}
+const msQuieto = () => { try { return require('electron').powerMonitor.getSystemIdleTime() * 1000; } catch { return 0; } };
+function marcarPC(fuera) { if (nubeSync && (!espera || (state.activeTaskId && claveActiva() !== espera.deNube))) nubeSync.marcar(msQuieto(), entradaEnCurso(getActiveTask()), fuera); }
 function alTerminarSesion() {
   if (saliendo) return;
   saliendo = true;
-  try { pauseActive(); saveData(); settings.ultimoLatido = Date.now(); saveSettings(); if (nubeSync) { nubeSync.alSalir(); saveSettings(); } } catch {}   // 2.19.7: que quede apuntado que ya se subió
+  try { pararAlSalir(); saveData(); settings.ultimoLatido = Date.now(); saveSettings(); if (nubeSync) { nubeSync.alSalir(); marcarPC(true); saveSettings(); } } catch {}   // 2.19.7: que quede apuntado que ya se subió
 }
 app.on('browser-window-created', (_e, w) => { try { w.on('session-end', alTerminarSesion); } catch {} });
 
@@ -5251,54 +5361,170 @@ app.on('browser-window-created', (_e, w) => { try { w.on('session-end', alTermin
 // hora dormido, al despertar la tarea se para a la hora en que se durmió y se avisa. Antes contaba
 // toda la noche. Una suspensión corta (moverte de sala) no la toca.
 let suspendidoEn = 0;
-function alSuspender() { suspendidoEn = Date.now(); settings.ultimoLatido = suspendidoEn; saveSettings(); }
+function alSuspender() { suspendidoEn = Date.now(); settings.ultimoLatido = suspendidoEn; saveSettings(); marcarPC('dormido'); }
 function alDespertar() {
   const desde = suspendidoEn; suspendidoEn = 0;
   if (!desde || Date.now() - desde < 30 * 60000) return;
   const task = getActiveTask();
   const ultima = entradaEnCurso(task);
-  if (!ultima || ultima.end != null || ultima.start >= desde) return;
+  if (espera && !ultima) { espera.quedan = 20; return; }   // dormido mientras miraba: sigue mirando
+  if (espera) terminarEspera();
+  const abierta = ultima && ultima.end == null && ultima.start < desde ? ultima : null;
+  if (nubeSync && nube.hayOtros(settings)) { esperarOtroPC(task, abierta, desde, 20); return; }
+  if (!abierta) return;
   fotoAntesDe('suspender');
   ultima.end = desde;
   if (state.colaTarea && state.colaTarea.bloque.taskId === task.id) state.colaTarea = null;   // 2.19.7
   state.activeTaskId = null; state.activeSubId = null;
   saveData(); broadcastState(); resetReminderTimer();
-  const hora = new Date(desde).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-  avisoSimple('Cronota paró una tarea', `El equipo se suspendió con «${task.name}» en marcha. La he parado a las ${hora}. Si seguías trabajando, Ctrl+Z en el calendario lo deshace.`, { icono: 'pausa', duracion: 30000 });
+  avisarParada(task, desde);
+}
+function avisarParada(task, fin, porque) {
+  const hora = new Date(fin).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  avisoSimple('Cronota paró una tarea', porque === 'golpe' ? `Se cerró de golpe con «${task.name}» en marcha: la he parado a las ${hora}`
+    : porque === 'otro' ? `«${task.name}» se quedó en marcha y ya no hay ningún equipo con ella. La he parado a las ${hora}. Si seguías trabajando, Ctrl+Z en el calendario lo deshace.`
+    : `El equipo se suspendió con «${task.name}» en marcha. La he parado a las ${hora}. Si seguías trabajando, Ctrl+Z en el calendario lo deshace.`, { icono: 'pausa', duracion: 30000 });
 }
 
-function latir() { settings.ultimoLatido = Date.now(); saveSettings(); }
+// 2.19.8: al despertar o arrancar con otro PC enlazado puede que la tarea siga allí, y la nube tarda en
+// traerlo. Se para solo aquí (sin subirlo) y se mira unos 5 minutos: si el otro está encendido con ella en
+// marcha, sigue; si no, queda parada a la hora en que la dejó el último, y entonces se sube. Vale también
+// para la que llegue abierta de la nube porque la dejó así un PC que ya está apagado.
+let espera = null;
+const claveDe = (taskId, e) => (taskId && e ? taskId + '|' + e.start + '|' + (e.subId || '') : null);
+const claveActiva = () => claveDe(state.activeTaskId, entradaEnCurso(getActiveTask()));
+// Lo llama la nube al poner los datos del otro PC: así se sabe que la que está en marcha no la has empezado tú aquí.
+// antes: la que estaba en marcha aquí; si es la misma, no la ha traído la nube.
+function vieneDeNube(antes) { const c = claveActiva(); if (espera && (!c || c !== antes)) espera.deNube = c; }
+function buscarEntrada(y) {
+  const t = y && state.tasks.find(x => x.id === y.taskId && !x.deleted);
+  return (t && (t.entries || []).find(e => e && e.start === y.start && (e.subId || null) === (y.subId || null))) || null;
+}
+// Mientras no se sabe si sigue en el otro PC, para la nube (subir, comparar, juntar) continúa en marcha.
+function estadoParaNube() {
+  const e = espera && espera.taskId && !state.activeTaskId ? buscarEntrada(espera) : null;
+  if (!e || e.end !== espera.fin) return state;
+  return { ...state, activeTaskId: espera.taskId, activeSubId: espera.subId, tasks: state.tasks.map(t => (t.id !== espera.taskId ? t : { ...t, entries: t.entries.map(x => (x === e ? { ...x, end: null } : x)) })) };
+}
+function dejarEspera() { espera = null; if (settings.paradaSinSubir) { settings.paradaSinSubir = null; saveSettings(); } }
+function pararSoloAqui(task, e) {
+  Object.assign(espera, { taskId: task.id, start: e.start, subId: e.subId || null, fin: Math.max(espera.desde, e.start), cola: state.colaTarea });
+  e.end = espera.fin;
+  state.activeTaskId = null; state.activeSubId = null; state.colaTarea = null;
+  settings.paradaSinSubir = { taskId: task.id, start: e.start, subId: e.subId || null, fin: espera.fin, porque: espera.porque };   // si se corta la luz mirando, se retoma
+  saveSettings(); saveDataRaw(); if (nubeSync) nubeSync.darPorSabido();
+  espera.deNube = null;   // si se vuelve a poner en marcha sin que la traiga la nube, has sido tú
+  broadcastState(); resetReminderTimer();
+}
+function esperarOtroPC(task, abierta, desde, vueltas, porque) {
+  espera = { desde, quedan: vueltas, porque: porque || null, taskId: null, deNube: null };
+  if (abierta) pararSoloAqui(task, abierta);
+  setTimeout(mirarOtroPC, nubeSync ? 0 : 5000, espera);
+}
+async function mirarOtroPC(yo) {
+  if (espera !== yo) return;
+  if (nubeSync) { await nubeSync.leerPresentes(); if (espera !== yo) return; nubeSync.ahora(); }
+  const e = buscarEntrada(yo), task = getActiveTask(), activa = entradaEnCurso(task);
+  // Si has empezado tú otra aquí, la de antes ya no sigue: solo falta saber hasta cuándo se tuvo en el otro.
+  const tuya = !!activa && claveActiva() !== yo.deNube;
+  if (tuya && (!e || e.end !== yo.fin)) { dejarEspera(); return; }
+  if (activa && !tuya) {
+    if (nubeSync.uso(activa).viva) { dejarEspera(); return; }
+    // Un PC con una versión anterior no deja marcas: no se sabe, y no se le para nada.
+    const cuando = nubeSync.dejaMarcas();
+    if (cuando) {
+      yo.porque = 'otro';
+      yo.desde = Math.max(yo.desde, Math.min(Date.now(), cuando));   // al guardarse aún estaba en marcha
+      pararSoloAqui(task, activa);
+    }
+  } else if (!tuya && yo.taskId) {
+    if (!e || e.end !== yo.fin) { dejarEspera(); return; }   // ya viene parada del otro, o la has corregido
+    if (nubeSync && nubeSync.uso(e).viva) {
+      e.end = null; state.activeTaskId = yo.taskId; state.activeSubId = yo.subId; state.colaTarea = yo.cola || null;
+      dejarEspera(); saveDataRaw(); nubeSync.darPorSabido(); broadcastState(); resetReminderTimer();
+      return;
+    }
+  }
+  if (--yo.quedan > 0) setTimeout(mirarOtroPC, 15000, yo); else terminarEspera();
+}
+// Nadie la tiene en marcha: se queda parada cuando la dejó el último, se sube y se avisa.
+function terminarEspera() {
+  const yo = espera, e = buscarEntrada(yo);
+  dejarEspera();
+  if (!e || e.end !== yo.fin) return;
+  const task = state.tasks.find(t => t.id === yo.taskId), activa = entradaEnCurso(getActiveTask());
+  let fin = Math.max(yo.fin, nubeSync ? nubeSync.uso(e).hasta : 0);
+  if (activa && activa.start >= yo.fin) fin = Math.min(fin, activa.start);
+  if (!activa) { e.end = null; state.activeTaskId = yo.taskId; state.activeSubId = yo.subId; }
+  fotoAntesDe('suspender');   // Ctrl+Z la vuelve a poner en marcha
+  e.end = fin;
+  if (!activa) { state.activeTaskId = null; state.activeSubId = null; }
+  // Con otra tarea tuya ya en marcha, esa hora se subió al empezarla: solo se sube si ha cambiado (recién
+  // despertado aún no ha llegado lo del otro PC y se taparía).
+  saveData(); if (nubeSync) nubeSync.cambioLocal(!activa);
+  broadcastState();
+  avisarParada(task, fin, yo.porque);
+}
+// Este PC se ha quedado encendido sin que lo toques y el otro, que la tenía en marcha, se ha apagado
+// después: la tarea acaba cuando se apagó aquel.
+function recogerRelevo() {
+  const task = getActiveTask(), e = entradaEnCurso(task), quieto = msQuieto(), ya = Date.now();
+  if (espera || !e || quieto < 10 * 60000) return;
+  const uso = nubeSync.uso(e);
+  if (uso.viva || !uso.ida || ya - uso.ida < 10 * 60000 || uso.ida < ya - quieto - 5 * 60000 || (uso.ida < ya - quieto + 60000 && quieto < 30 * 60000)) return;
+  fotoAntesDe('suspender');
+  e.end = Math.max(e.start, uso.ida, ya - quieto);
+  state.activeTaskId = null; state.activeSubId = null;
+  if (state.colaTarea && state.colaTarea.bloque.taskId === task.id) state.colaTarea = null;
+  saveData(); broadcastState(); resetReminderTimer();
+  avisarParada(task, e.end, 'otro');
+}
+
+function latir() {
+  settings.ultimoLatido = Date.now(); saveSettings();
+  if (!nubeSync) return;
+  marcarPC();
+  nubeSync.leerPresentes().then(recogerRelevo).catch(() => {});
+}
+let reparadaSola = false;   // parada al arrancar, sin otros PC: solo falta subirla
 function repararCierreDeGolpe() {
+  const otros = nube.hayOtros(settings), sinSubir = settings.paradaSinSubir;
+  const paraActualizar = Number(settings.cerradoParaActualizar) || 0;
+  if (paraActualizar) { settings.cerradoParaActualizar = 0; saveSettings(); }
+  if (sinSubir) {   // se cerró mientras miraba el otro PC
+    settings.paradaSinSubir = null; saveSettings();
+    const e = buscarEntrada(sinSubir);
+    if (otros && e && e.end === sinSubir.fin && !state.activeTaskId) {
+      esperarOtroPC(null, null, sinSubir.fin, 20, sinSubir.porque);
+      Object.assign(espera, sinSubir); settings.paradaSinSubir = sinSubir; saveSettings();
+      return;
+    }
+  }
   // 2.14.3: cerrada para actualizar. Si vuelve en menos de media hora, la tarea sigue contando
   // (el rato de la actualización también cuenta); si tarda más, se para cuando se cerró.
-  const paraActualizar = Number(settings.cerradoParaActualizar) || 0;
   if (paraActualizar) {
-    settings.cerradoParaActualizar = 0; saveSettings();
     if (Date.now() - paraActualizar < 30 * 60000) return;
   }
   const latido = Number(settings.ultimoLatido) || 0;
   const task = getActiveTask();
   const ultima = entradaEnCurso(task);
-  if (!latido || !ultima || ultima.end != null) return;
   // Más de 10 minutos sin señal: la app no estuvo abierta todo ese rato.
-  if (Date.now() - latido < 10 * 60000 || latido <= ultima.start) return;
+  if (!latido || Date.now() - latido < 10 * 60000) return;
+  const abierta = ultima && ultima.end == null && ultima.start < latido ? ultima : null;
+  if (otros) { esperarOtroPC(task, abierta, latido, 20, 'golpe'); return; }
+  if (!abierta) return;
   ultima.end = latido;
   state.activeTaskId = null; state.activeSubId = null;
-  saveDataRaw();
-  const hora = new Date(latido).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-  setTimeout(() => {
-    try {
-      avisoSimple('Cronota paró una tarea', `Se cerró de golpe con «${task.name}» en marcha: la he parado a las ${hora}`, { icono: 'pausa', duracion: 30000 });
-    } catch {}
-  }, 4000);
+  saveDataRaw(); reparadaSola = true;
+  setTimeout(() => { try { avisarParada(task, latido, 'golpe'); } catch {} }, 4000);
 }
 
 app.on('before-quit', () => {
   saliendo = true;
   // 2.14.3: al cerrar para actualizar, la tarea en marcha no se para (ver cerrarYActualizar).
-  if (!settings.cerradoParaActualizar) pauseActive();
+  if (!settings.cerradoParaActualizar) pararAlSalir();
   saveData(); saveSettings();
-  if (nubeSync) { nubeSync.alSalir(); saveSettings(); }   // 2.14: que no quede nada sin subir a la nube
+  if (nubeSync) { nubeSync.alSalir(); marcarPC(true); saveSettings(); }   // 2.14: que no quede nada sin subir a la nube
   // La bandeja se va con la app: si se queda, el instalador que se lanza al salir
   // (autoInstallOnAppQuit) puede seguir viendo el proceso vivo y pedir que la cierres.
   try { if (tray) { tray.destroy(); tray = null; } } catch {}

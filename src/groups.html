@@ -705,13 +705,13 @@ function firmaGroups() {
   const secciones = (currentState.groups || []).map(g => g.id + ':' + g.name + ':' + (g.palette || '')).join('|');
   const tareas = currentState.tasks
     .filter(t => !t.deleted)
-    .map(t => [t.id, t.name, t.color, t.groupId, t.archived ? 1 : 0, t.inactive ? 1 : 0,
+    .map(t => [t.id, t.name, t.color, t.memo || '', t.taskType || '', t.groupId, t.archived ? 1 : 0, t.inactive ? 1 : 0,
                (t.subtasks || []).map(x => x.id + x.name).join(','),
                subsAbiertas.has(t.id) ? 1 : 0].join('~'))
     .join('|');
   const papelera = currentState.tasks.filter(t => t.deleted).map(t => t.id).join(',');
   return [secciones, tareas, papelera, currentState.activeTaskId, currentState.activeSubId,
-          currentSort(), currentSortDir(), trashCollapsed ? 1 : 0, archiverCollapsed ? 1 : 0,
+          currentSort(), currentSortDir(), groupsFilter, trashCollapsed ? 1 : 0, archiverCollapsed ? 1 : 0,
           [...archiverSelected].sort().join(','),
           [...collapsedGroups].sort().join(','),
           document.getElementById('searchInput').value].join('§');
@@ -1230,7 +1230,10 @@ function renderTrash(list) {
 // ---------- Popup nueva tarea / empezar guardada ----------
 let startPopupGroupId = null;   // sección propuesta al crear desde una sección concreta
 
+// La tarea tal como está ahora (la fila puede ser de un estado anterior).
+function tareaViva(t) { return ((currentState && currentState.tasks) || []).find(x => x.id === t.id) || t; }
 function openStartPopup(task, subId, groupId) {
+  if (task) task = tareaViva(task);
   const isNew = !task;
   startPopupGroupId = groupId || null;
   startPopupTaskId = isNew ? null : task.id;
@@ -1343,6 +1346,7 @@ function confirmStart(empezar = true) {
 // ---------- Renombrar una tarea guardada ----------
 let renamingTaskId = null;
 function openTaskRenamePopup(task) {
+  task = tareaViva(task);
   renamingTaskId = task.id;
   const input = document.getElementById('taskRenameInput');
   input.value = task.name;
@@ -1586,6 +1590,7 @@ function moverTareaASeccion(t, groupId) {
   if (t.groupId !== groupId || !t.archived) accion('move-task-to-group', { taskId: t.id, groupId });
 }
 function abrirMenuTarea(e, t) {
+  t = tareaViva(t);
   const enMarcha = t.id === currentState.activeTaskId;
   const grupos = currentState.groups || [];
   const memo = (t.memo || '').trim();
@@ -1601,10 +1606,10 @@ function abrirMenuTarea(e, t) {
     { label: 'Nombre y tipo', hint: 'Cambiar el nombre', icon: ICR.editar, run: () => openTaskRenamePopup(t) },
     // La paleta entera (son muchos colores para un anillo): la misma que el punto de color de la fila.
     { label: 'Color', icon: ICR.palette, run: () => openColorPopup(t) },
-    { label: 'Sección', hint: (t.archived && (grupos.find(g => g.id === t.groupId) || {}).name) || 'Sin sección', icon: ICR.folder,
+    { label: 'Sección', hint: (grupos.find(g => g.id === t.groupId) || {}).name || 'Sin sección', icon: ICR.folder,
       sub: () => ({ kind: 'list', title: 'Mover a sección', items: [
-        { label: 'Sin sección', icon: ICR.menos, selected: !t.archived || !t.groupId, run: () => moverTareaASeccion(t, null) },
-        ...grupos.map(g => ({ label: g.name, icon: ICR.punto, selected: !!t.archived && t.groupId === g.id, run: () => moverTareaASeccion(t, g.id) })),
+        { label: 'Sin sección', icon: ICR.menos, selected: !t.groupId, run: () => moverTareaASeccion(t, null) },
+        ...grupos.map(g => ({ label: g.name, icon: ICR.punto, selected: t.groupId === g.id, run: () => moverTareaASeccion(t, g.id) })),
         { separator: true },
         { label: 'Sección nueva…', icon: ICR.plus, run: async () => {
             const name = await askText({ title: 'Sección nueva', text: '«' + t.name + '» irá a ella', okLabel: 'Crear', placeholder: 'Nombre de la sección', maxLength: 60 });

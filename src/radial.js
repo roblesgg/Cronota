@@ -195,6 +195,10 @@
     const h = lista.offsetHeight;
     const topAbs = Math.max(6, Math.min(window.innerHeight - h - 6, caja.top + caja.height / 2 - h / 2));
     lista.style.top = (topAbs - caja.top) + 'px';
+    // 2.19.8: en ventanas estrechas no cabe a ningún lado: se mete dentro, aunque pise el disco.
+    const izq = derecha ? caja.right + 10 : caja.left - 10 - LISTA_W;
+    const izqBien = Math.max(6, Math.min(window.innerWidth - LISTA_W - 6, izq));
+    if (izqBien !== izq) { lista.style.right = 'auto'; lista.style.left = (izqBien - caja.left) + 'px'; }
     lista.classList.add('preparando');
     const g = global.LiquidGlass ? await global.LiquidGlass.attach(lista, { refThickness: 36, refDistance: 0.16, refFactor: 1.8 }) : null;
     if (m.lista !== lista) { if (g) g.detach(); return; }

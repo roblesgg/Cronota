@@ -138,6 +138,12 @@
         let newStart = entry.start;
         let newEnd = wasOngoing ? Date.now() : entry.end;
         const limits = neighbourLimits(task, idx, entry, dayStart);
+        // 2.19.8: hasta que no se mueve de verdad es un clic (elegir o abrir la tarjeta), y el borde sigue
+        // al ratón desde donde se cogió: antes un temblor de 1 px ya cambiaba la hora.
+        const startX = e.clientX, startY = e.clientY;
+        const bordeH = ((edge === 'start' ? Math.max(newStart, dayStart) : Math.min(newEnd, dayStart + 86400000)) - dayStart) / 3600000;
+        const agarre = e.clientY - (col.getBoundingClientRect().top + bordeH * rowH());
+        let movido = false;
 
         handleEl.classList.add('resizing');
         try { handleEl.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
@@ -166,7 +172,9 @@
         function onMove(ev) {
           if (!resizeState) return;
           if (ev.buttons === 0) { finish(false); return; }
-          const hour = hourFromClientY(col, ev.clientY);
+          if (!movido && (ev.clientX - startX) ** 2 + (ev.clientY - startY) ** 2 < MOVE_THRESHOLD_PX * MOVE_THRESHOLD_PX) return;
+          movido = true;
+          const hour = hourFromClientY(col, ev.clientY - agarre);
           const ms = dayStart + hour * 3600000;
           if (edge === 'start') newStart = Math.max(limits.lower, Math.min(ms, newEnd - MIN_DUR_MS));
           else newEnd = Math.min(limits.upper, Math.max(ms, newStart + MIN_DUR_MS));
@@ -191,6 +199,10 @@
           const snap = resizeState;
           resizeState = null;
           notifyBusy();
+          if (!movido) {
+            if (commit && !(isPopupOpen && isPopupOpen())) { markSelected(block, task.id, entry.start); onBlockClick && onBlockClick(task, idx, entry, block); }
+            return;
+          }
           onInteractionEnd && onInteractionEnd('resize');
 
           if (!commit) return;
@@ -302,13 +314,14 @@
             endMs = Math.min(dayEnd, startMs + durationMs);
           }
           // Vecinos en el día destino (excluyendo la propia entrada)
-          const fakeEntry = { start: startMs, end: wasOngoing ? null : endMs };
-          // neighbourLimits usa entry.start/end actuales para clasificar vecinos;
-          // pasamos la entrada ORIGINAL para excluirla por índice, y luego ajustamos.
-          const limits = neighbourLimits(task, idx, entry, dayStart);
-          // Si el destino es otro día, los límites lower/upper se basan en myStart/myEnd
-          // de la entrada original (otro día) → pueden quedar dayStart/dayEnd. Recalcular
-          // con la posición propuesta:
+          // 2.19.8: se busca el hueco libre más cercano donde quepa entera. Antes, en un hueco más
+          // pequeño que el bloque, se colocaba encima del vecino.
+          if (!wasOngoing) {
+            const hueco = huecoMasCercano(task, origStart, startMs, durationMs, dayStart);
+            if (hueco == null) { if (!ghost) placePreview(col, origStart, origEnd); return; }   // no cabe ese día: se queda donde estaba
+            placePreview(tCol, hueco, hueco + durationMs);
+            return;
+          }
           const limitsAt = neighbourLimitsForMove(task, origStart, startMs, endMs, dayStart);
           if (startMs < limitsAt.lower) {
             startMs = limitsAt.lower;
@@ -326,8 +339,33 @@
             }
           }
           placePreview(tCol, startMs, wasOngoing ? startMs + durationMs : endMs);
-          void fakeEntry;
-          void limits;
+        }
+
+        // Dónde empezar para que quepa entera sin pisar a nadie, lo más cerca posible de donde se
+        // suelta; null si en ese día no hay ningún hueco de su tamaño.
+        function huecoMasCercano(taskRef, excluir, deseado, dur, dayStart) {
+          const dayEnd = dayStart + 86400000;
+          const hidden = getHiddenTaskIds ? getHiddenTaskIds() : new Set();
+          const state = getCurrentState();
+          const ocupados = [];
+          (state && state.tasks || []).forEach((t) => {
+            if (hidden.has(t.id)) return;
+            t.entries.forEach((en) => {
+              if (t.id === taskRef.id && en.start === excluir) return;
+              const s = en.start, e = en.end || Date.now();
+              if (e > dayStart && s < dayEnd && e > s) ocupados.push([s, e]);
+            });
+          });
+          ocupados.sort((a, b) => a[0] - b[0]);
+          let mejor = null, desde = dayStart;
+          ocupados.concat([[dayEnd, dayEnd]]).forEach(([s, e]) => {
+            if (s - desde >= dur) {
+              const p = Math.max(desde, Math.min(deseado, s - dur));
+              if (mejor == null || Math.abs(p - deseado) < Math.abs(mejor - deseado)) mejor = p;
+            }
+            desde = Math.max(desde, e);
+          });
+          return mejor;
         }
 
         function neighbourLimitsForMove(taskRef, excludeStartMs, myStart, myEnd, dayStart) {
@@ -428,17 +466,13 @@
           const dayStart = startOfDay(targetCol._date).getTime();
           const endForLimits = finalEnd || (finalStart + durationMs);
           const limitsAt = neighbourLimitsForMove(task, origStart, finalStart, endForLimits, dayStart);
-          if (finalStart < limitsAt.lower) {
-            finalStart = limitsAt.lower;
-            if (!wasOngoing) finalEnd = finalStart + durationMs;
-          }
-          if ((finalEnd || finalStart + durationMs) > limitsAt.upper) {
-            if (!wasOngoing) {
-              finalEnd = limitsAt.upper;
-              finalStart = finalEnd - durationMs;
-            } else {
-              finalStart = Math.min(finalStart, limitsAt.upper - MIN_DUR_MS);
-            }
+          if (!wasOngoing) {
+            const hueco = huecoMasCercano(task, origStart, finalStart, durationMs, dayStart);
+            if (hueco == null) return;
+            finalStart = hueco; finalEnd = hueco + durationMs;
+          } else {
+            if (finalStart < limitsAt.lower) finalStart = limitsAt.lower;
+            if (finalStart + durationMs > limitsAt.upper) finalStart = Math.min(finalStart, limitsAt.upper - MIN_DUR_MS);
           }
           if (finalStart < dayStart) finalStart = dayStart;
           if (!wasOngoing && finalEnd > dayStart + 86400000) finalEnd = dayStart + 86400000;
@@ -456,7 +490,7 @@
             startMs: finalStart,
           };
           if (!wasOngoing) payload.endMs = finalEnd;
-          else payload.endMs = null;
+          // En curso: el fin no se manda (si se pausó mientras se arrastraba, se quedaría abierta otra vez).
           ipcRenderer.send('action', { type: 'edit-entry', payload });
         }
 

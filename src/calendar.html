@@ -306,6 +306,7 @@
   .outlook-marca svg { display:block; width:100%; height:100%; }
   /* En las tarjetas añadidas se puede pulsar: abre el calendario de Outlook. */
   .outlook-marca.abre { pointer-events:auto; cursor:pointer; transition:transform .2s cubic-bezier(.34,1.56,.64,1), background .15s ease; }
+  .task-block .outlook-marca.abre { z-index:7; }   /* por encima del tirador de abajo */
   .outlook-marca.abre:hover { transform:scale(1.18); background:#0f6cbd; }
   .reunion-block.bajita .outlook-marca, .task-block.mini .outlook-marca { bottom:auto; top:50%; transform:translateY(-50%); }
   .reunion-block.bajita { padding-right:42px; }
@@ -403,15 +404,15 @@
   /* Tiradores para redimensionar un bloque arrastrando su borde superior/inferior:
      una barrita flotante tipo "home indicator" de iPhone. Verde = entrada normal,
      roja = esta es la tarea que está corriendo ahora mismo.
-     El hitbox se mantiene pequeño (ancho y alto) y pegado al borde para que,
+     El hitbox se mantiene bajo (y estrecho en las cortas) y pegado al borde para que,
      en tareas cortas, siga habiendo sitio para hacer click en el bloque en vez
      de agarrar sin querer el tirador; además evita que se solape con el
      tirador del bloque contiguo cuando dos tareas están pegadas, que era lo
      que hacía parpadear el hover. */
   .tb-handle {
-    position:absolute;left:50%;transform:translateX(-50%);width:52px;height:14px;
+    position:absolute;left:6px;right:6px;height:14px;   /* 2.19.8: todo el borde (antes, solo 52px en el centro: fuera de ahí se movía la tarjeta entera) */
     display:flex;align-items:center;justify-content:center;
-    cursor:grab;opacity:0;transition:opacity .12s;z-index:6;
+    cursor:ns-resize;opacity:0;transition:opacity .12s;z-index:6;
   }
   .tb-handle::after {
     content:'';box-sizing:border-box;width:42px;height:9px;border-radius:4px;
@@ -429,7 +430,7 @@
   /* La zona de agarre puede salirse del bloque: asi un rato de cinco minutos sigue
      siendo agarrable sin tener que dibujarlo mas alto de lo que dura. La marca visible
      (::after) se queda dentro; lo que sobresale es solo el area sensible. */
-  .task-block.corto .tb-handle, .task-block.mini .tb-handle { height:11px; }
+  .task-block.corto .tb-handle, .task-block.mini .tb-handle { left:50%;right:auto;transform:translateX(-50%);width:52px;height:min(11px, calc(50% + 4px)); }   /* cada uno en su mitad: en las de pocos minutos el de abajo tapaba al de arriba */
   .task-block.corto .tb-handle-top, .task-block.mini .tb-handle-top { top:-4px; }
   .task-block.corto .tb-handle-bottom, .task-block.mini .tb-handle-bottom { bottom:-4px; }
   .task-block.mini .tb-handle::after { height:3px; }
@@ -445,8 +446,8 @@
   .task-block.mini .tb-name { white-space:nowrap;text-overflow:ellipsis; }
   .task-block.mini .tb-time, .task-block.mini .tb-note-preview { display:none; }
   .task-block:hover .tb-handle { opacity:1; }
-  .tb-handle:active { cursor:grabbing; }
-  .tb-handle.resizing { opacity:1;cursor:grabbing; }
+  .tb-handle:active { cursor:ns-resize; }
+  .tb-handle.resizing { opacity:1;cursor:ns-resize; }
 
   .tb-handle.running::after { background:var(--danger); }
   /* El tirador está a opacity:0 salvo con el ratón encima: animarlo siempre era repintar
@@ -861,9 +862,12 @@ let calDnDBusy = false;
 function findEntryIndex(task, origStartMs, fallbackIdx) {
   if (!task || !task.entries) return -1;
   const byStart = task.entries.findIndex(e => e.start === origStartMs);
-  if (byStart >= 0) return byStart;
-  if (fallbackIdx >= 0 && fallbackIdx < task.entries.length) return fallbackIdx;
-  return -1;
+  return byStart;   // 2.19.8: si ya no está, -1: por su sitio en la lista se cogía otra entrada
+}
+// El sitio que ocupa AHORA la entrada que empieza a esa hora (o -1).
+function indiceVivo(taskId, start) {
+  const t = ((currentState && currentState.tasks) || []).find(x => x.id === taskId);
+  return t ? t.entries.findIndex(e => e.start === start) : -1;
 }
 
 const calDnD = createCalendarDnD({
@@ -922,7 +926,19 @@ function timeRangeLabel(startMs, endMsOrNull) {
   return `${new Date(startMs).toTimeString().slice(0,5)} - ${endLabel}`;
 }
 
-const today0 = startOfDay(new Date());
+let today0 = startOfDay(new Date());
+// 2.19.8: la página se queda abierta días: al pasar la medianoche, «hoy» es otro día (y si estabas
+// en hoy, sigues en hoy). Devuelve true si ha cambiado.
+function refrescarHoy() {
+  const hoy = startOfDay(new Date()), antes = today0;
+  if (hoy.getTime() === antes.getTime()) return false;
+  today0 = hoy;
+  if (selectedDate && sameDay(selectedDate, antes)) {
+    selectedDate = hoy;
+    if (sameDay(viewWeekStart, mondayOf(antes))) { viewWeekStart = mondayOf(hoy); miniViewYear = hoy.getFullYear(); miniViewMonth = hoy.getMonth(); }
+  }
+  return true;
+}
 
 let tutorialActive = false;
 function calendarStructuralSignature(state) {
@@ -988,6 +1004,7 @@ window.addEventListener('tutorial-tour', maybeStartTutorial);
 ipcRenderer.send('action', { type: 'get-state' });
 
 function renderAll() {
+  refrescarHoy();
   renderMiniCal();
   renderDayTotals();
   renderWeek();
@@ -1806,7 +1823,9 @@ ${hora} · Reunión de Outlook. Clic para añadirla a tus horas.`;
       if (!debajo) return;
       e.stopPropagation(); e.preventDefault();
       b.__pasadaATarjeta = Date.now();
-      debajo.dispatchEvent(new PointerEvent('pointerdown', {
+      // 2.19.8: si ahí está uno de sus bordes, se coge el borde (estirar), no la tarjeta entera.
+      const borde = document.elementsFromPoint(e.clientX, e.clientY).map(el => el.closest && el.closest('.tb-handle')).find(el => el && debajo.contains(el));
+      (borde || debajo).dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, composed: true,
         pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary,
         clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
@@ -2625,9 +2644,11 @@ function enviar(type, payload) { ipcRenderer.send('action', { type, payload }); 
 // 2.19.3: «Alargar hasta ahora» animado. Se apunta el alto que tenía la tarjeta y, cuando vuelve
 // pintada ya en marcha, crece desde ahí hasta ahora mientras la duración cuenta hacia arriba.
 let alargando = null;
-function pedirAlargar(task, entryIndex) {
-  const entry = task.entries[entryIndex];
-  if (entry) {
+function pedirAlargar(task, start) {
+  const entryIndex = indiceVivo(task.id, start);
+  if (entryIndex < 0) return;
+  const entry = currentState.tasks.find(t => t.id === task.id).entries[entryIndex];
+  {
     const b = document.querySelector(`.task-block[data-task-id="${CSS.escape(String(task.id))}"][data-start-ms="${entry.start}"]`);
     alargando = { taskId: task.id, start: entry.start, alto: b ? b.offsetHeight : null, durIni: (entry.end || entry.start) - entry.start, t: Date.now() };
   }
@@ -2670,19 +2691,19 @@ function abrirMenuEntrada(ev, task, idx, entry, block) {
     items.push({ label: enCurso ? 'Pausar' : 'Pausar la tarea', icon: IC.pause, tone: 'danger', run: () => enviar('pause') });
   } else if (enCurso) {
     // 2.14.6: corre pero su tarea no consta como en marcha (se había quedado colgada): se puede parar.
-    items.push({ label: 'Parar', hint: 'Se había quedado en curso', icon: IC.pause, tone: 'danger', run: () => enviar('stop-entry', { taskId: task.id, entryIndex: idx }) });
+    items.push({ label: 'Parar', hint: 'Se había quedado en curso', icon: IC.pause, tone: 'danger', run: () => enviarEntrada('stop-entry', task.id, entry.start) });
 } else if (entry.start > Date.now()) {
     // 2.19.2: todavía no ha llegado: espera sin contar hasta su hora (no se pisa con lo de antes).
     if (esperaDe(task.id, entry.start)) items.push({ label: 'Cancelar la espera', hint: 'Iba a empezar a las ' + horaCorta(entry.start), icon: IC.pause, tone: 'danger', run: () => enviar('cancelar-espera') });
     else items.push({ label: 'Empezar a las ' + horaCorta(entry.start), hint: 'Espera sin contar hasta entonces', icon: IC.play, tone: 'success',
-      run: () => enviar('esperar-entrada', { taskId: task.id, entryIndex: idx }) });
+      run: () => enviarEntrada('esperar-entrada', task.id, entry.start) });
 } else {
     items.push({ label: 'Seguir desde ahora', hint: 'Entrada nueva con la misma nota', icon: IC.play, tone: 'success',
       run: () => enviar('switch-task', { taskId: task.id, subId: sub, note: entry.note }) });
     if (!enCurso) items.push({ label: 'Alargar hasta ahora', hint: 'Esta misma, sin cortar', icon: IC.extend, tone: 'accent',
       run: () => showConfirmPopup('Alargar entrada',
         'Esta entrada se alarga desde su hora de inicio hasta ahora mismo, en vez de crear una nueva.',
-        'Alargar', () => pedirAlargar(task, idx)) });
+        'Alargar', () => pedirAlargar(task, entry.start)) });
   }
   items.push(
     { label: 'Copiar', hint: 'Ctrl+C', icon: IC.copy, run: () => { calDnD.markSelected(bloqueDe(task.id, entry.start), task.id, entry.start); calDnD.copySelected(); } },
@@ -2981,10 +3002,13 @@ function updatePopupTaskMemo(task) {
   }
 }
 
+// Una acción sobre una entrada, buscándola en el momento de mandarla (su sitio en la lista cambia).
+function enviarEntrada(type, taskId, start) { const i = indiceVivo(taskId, start); if (i >= 0) enviar(type, { taskId, entryIndex: i }); }
+
 function openEditPopup(task, entryIndex, entry, ancla) {
   quitarBorrador();
   popupMode = 'edit';
-  popupCtx = { task, entryIndex, date: startOfDay(new Date(entry.start)) };
+  popupCtx = { task, start: entry.start, end: entry.end, date: startOfDay(new Date(entry.start)) };
   if (!ancla || !ancla.isConnected) ancla = bloqueDe(task.id, entry.start);
   if (ancla) calDnD.markSelected(ancla, task.id, entry.start);
   const entryName = entry.nameAtTime || task.name;
@@ -3023,7 +3047,8 @@ function openEditPopup(task, entryIndex, entry, ancla) {
   document.getElementById('popupSeccionTarea').dataset.tarea = '';
   pintarSeccionTarea();
   renderPopupSubtasks(task, entry);
-  renderPopupQuickActions(task, entryIndex, entry);
+  popupCtx.antes = leerPopup();   // para mandar solo lo que cambies
+  renderPopupQuickActions(task, entry);
   pintarCabeceraPopup(task, entry, popupCtx.date);
   showPopup(ancla);
 }
@@ -3138,7 +3163,7 @@ function refrescarFilaSubtarea() {
   const task = currentState.tasks.find(t => t.id === popupCtx.task.id);
   if (!task) return;
   popupCtx.task = task;                       // el popup trabaja con el estado vivo
-  const entry = task.entries[popupCtx.entryIndex];
+  const entry = task.entries.find(e => e.start === popupCtx.start);
   if (!entry) return;
 
   const sel0 = document.getElementById('popupSubSelect');
@@ -3211,7 +3236,25 @@ const PQA_ICON_UNDO = `<svg width="13" height="13" viewBox="0 0 24 24" fill="non
 // mismo, pausar o partirla con una nota distinta; si ya está cerrada y la tarea no
 // está en marcha, poder reanudarla (como una entrada nueva desde ahora, o alargando
 // esta misma hasta ahora, tal cual estuviera en marcha desde su hora de inicio).
-function renderPopupQuickActions(task, entryIndex, entry) {
+// Lo que hay escrito en la ventana de una entrada.
+function leerPopup() {
+  const v = (id) => document.getElementById(id).value;
+  return { inicio: v('popupStart'), fin: v('popupEnd'), note: v('popupNote').trim(), name: v('popupTaskNameEdit').trim(), subId: popupSubId || '' };
+}
+// 2.19.8: nota, nombre y subtarea cambiados y sin guardar. Los botones de arriba («Pausar», «Alargar»…)
+// cierran la ventana: antes se perdía lo que acababas de escribir.
+function textosCambiados() {
+  const a = popupCtx.antes, b = leerPopup(), r = {};
+  if (popupCtx.task.deleted) { if (a.note !== b.note) r.note = b.note; return r; }
+  ['note', 'name', 'subId'].forEach(k => { if (a[k] !== b[k]) r[k] = b[k]; });
+  return r;
+}
+function guardarTextosPopup() {
+  if (popupMode !== 'edit' || !popupCtx) return;
+  const r = textosCambiados(), i = indiceVivo(popupCtx.task.id, popupCtx.start);
+  if (i >= 0 && Object.keys(r).length) enviar('edit-entry', { taskId: popupCtx.task.id, entryIndex: i, ...r });
+}
+function renderPopupQuickActions(task, entry) {
   const wrap = document.getElementById('popupQuickActions');
   wrap.innerHTML = '';
 
@@ -3243,7 +3286,7 @@ function renderPopupQuickActions(task, entryIndex, entry) {
 
   if (isLiveEntry && taskIsActive) {
     wrap.appendChild(mkBtn(PQA_ICON_PAUSE, 'Pausar', 'pqa-danger', () => {
-      ipcRenderer.send('action', { type:'pause' }); closePopup();
+      guardarTextosPopup(); ipcRenderer.send('action', { type:'pause' }); closePopup();
     }));
     wrap.appendChild(mkBtn(PQA_ICON_RESTART, 'Reiniciar con otra nota', 'pqa-accent', () => {
       askText({
@@ -3253,6 +3296,7 @@ function renderPopupQuickActions(task, entryIndex, entry) {
         okLabel: 'Reiniciar', maxLength: 500,
       }).then(note => {
         if (note === null) return;
+        guardarTextosPopup();
         ipcRenderer.send('action', { type:'restart-task-with-note', payload:{ note } });
         closePopup();
       });
@@ -3267,7 +3311,7 @@ function renderPopupQuickActions(task, entryIndex, entry) {
     label.textContent = 'Esta tarea ya está en marcha:';
     wrap.appendChild(label);
     wrap.appendChild(mkBtn(PQA_ICON_PAUSE, 'Pausar la tarea', 'pqa-danger', () => {
-      ipcRenderer.send('action', { type:'pause' }); closePopup();
+      guardarTextosPopup(); ipcRenderer.send('action', { type:'pause' }); closePopup();
     }));
     wrap.appendChild(mkBtn(PQA_ICON_RESTART, 'Cortar y empezar un rato nuevo', 'pqa-accent', () => {
       askText({
@@ -3277,6 +3321,7 @@ function renderPopupQuickActions(task, entryIndex, entry) {
         okLabel: 'Empezar', maxLength: 500,
       }).then(note => {
         if (note === null) return;
+        guardarTextosPopup();
         ipcRenderer.send('action', { type:'restart-task-with-note', payload:{ note } });
         closePopup();
       });
@@ -3288,9 +3333,9 @@ function renderPopupQuickActions(task, entryIndex, entry) {
     const espera = esperaDe(task.id, entry.start);
     label.textContent = espera ? 'Empieza a contar a las ' + horaCorta(entry.start) + ':' : 'Aún no ha llegado:';
     wrap.appendChild(label);
-    if (espera) wrap.appendChild(mkBtn(PQA_ICON_PAUSE, 'Cancelar la espera', 'pqa-danger', () => { enviar('cancelar-espera'); closePopup(); }));
+    if (espera) wrap.appendChild(mkBtn(PQA_ICON_PAUSE, 'Cancelar la espera', 'pqa-danger', () => { guardarTextosPopup(); enviar('cancelar-espera'); closePopup(); }));
     else wrap.appendChild(mkBtn(PQA_ICON_PLAY, 'Empezar a las ' + horaCorta(entry.start), 'pqa-success', () => {
-      enviar('esperar-entrada', { taskId: task.id, entryIndex }); closePopup();
+      guardarTextosPopup(); enviarEntrada('esperar-entrada', task.id, entry.start); closePopup();
     }));
   } else {
     const label = document.createElement('span');
@@ -3300,9 +3345,12 @@ function renderPopupQuickActions(task, entryIndex, entry) {
     wrap.appendChild(mkBtn(PQA_ICON_PLAY, 'Nueva entrada desde ahora', 'pqa-success', () => {
       // Se reanuda en la misma subtarea en la que estaba, si la entrada era de una y
       // esa subtarea sigue existiendo.
-      const sub = entry.subId && (task.subtasks || []).some(x => x.id === entry.subId) ? entry.subId : undefined;
+      const viva = (popupCtx && popupCtx.task) || task;   // la elegida en la ventana, aunque no se haya guardado
+      const sub = popupSubId && (viva.subtasks || []).some(x => x.id === popupSubId) ? popupSubId : undefined;
       // Se continúa con lo mismo: misma subtarea y misma nota que este rato.
-      ipcRenderer.send('action', { type:'switch-task', payload:{ taskId: task.id, subId: sub, note: entry.note } });
+      const nota = document.getElementById('popupNote').value.trim();
+      guardarTextosPopup();
+      ipcRenderer.send('action', { type:'switch-task', payload:{ taskId: task.id, subId: sub, note: nota } });
       closePopup();
     }));
     wrap.appendChild(mkBtn(PQA_ICON_EXTEND, 'Alargar esta hasta ahora', 'pqa-accent', () => {
@@ -3310,7 +3358,7 @@ function renderPopupQuickActions(task, entryIndex, entry) {
         'Alargar entrada',
         'Esto alargará esta entrada (desde su hora de inicio original) hasta ahora mismo, en vez de crear una nueva.',
         'Alargar',
-        () => { pedirAlargar(task, entryIndex); closePopup(); }
+        () => { guardarTextosPopup(); pedirAlargar(task, entry.start); closePopup(); }
       );
     }));
   }
@@ -3510,9 +3558,15 @@ function savePopup() {
   const endVal = document.getElementById('popupEnd').value;
   if (!startVal) { showAlertPopup('Indica una hora de inicio'); return; }
   const day = startOfDay(popupCtx.date);
-  const startMs = day.getTime() + hhmmToHour(startVal)*3600000;
-  const endMs = endVal ? day.getTime() + hhmmToHour(endVal)*3600000 : null;
-  if (endMs !== null && endMs <= startMs) { showAlertPopup('La hora de fin debe ser posterior al inicio'); return; }
+  const antes = popupMode === 'edit' ? popupCtx.antes : null;
+  const cambiaInicio = !antes || antes.inicio !== startVal, cambiaFin = !antes || antes.fin !== endVal;
+  // Lo que no se ha tocado se queda como estaba (con sus segundos, o acabando al día siguiente).
+  const startMs = cambiaInicio ? day.getTime() + hhmmToHour(startVal)*3600000 : popupCtx.start;
+  let endMs = endVal ? day.getTime() + hhmmToHour(endVal)*3600000 : null;
+  if (!cambiaFin) endMs = popupCtx.end == null ? null : popupCtx.end;
+  else if (endMs !== null && endMs <= startMs && popupCtx.end && startOfDay(new Date(popupCtx.end)) > day) endMs = startOfDay(new Date(popupCtx.end)).getTime() + hhmmToHour(endVal)*3600000;
+  if (endMs === null && startMs > Date.now() && (cambiaInicio || cambiaFin)) { showAlertPopup('Pon también la hora de fin: aún no ha llegado su hora, así que no puede estar en curso'); return; }
+  if ((cambiaInicio || cambiaFin) && endMs !== null && endMs <= startMs) { showAlertPopup('La hora de fin debe ser posterior al inicio'); return; }
   const note = document.getElementById('popupNote').value.trim();
 
   // Subtarea elegida (o nueva) de la entrada que se crea.
@@ -3557,32 +3611,35 @@ function savePopup() {
     // El nombre que se manda aquí es solo de ESTA entrada (entry.nameAtTime): no
     // renombra la tarea ni afecta a otras veces que se haya hecho. El de la tarea
     // en sí se cambia desde el panel principal (doble clic).
-    const name = popupCtx.task.deleted ? undefined : document.getElementById('popupTaskNameEdit').value.trim();
-    // subId va siempre (aunque sea ''): quitarle la subtarea a una entrada es un cambio
-    // tan válido como ponérsela, y con undefined el proceso principal lo ignoraría.
-    const subId = popupCtx.task.deleted ? undefined : (popupSubId || '');
-    ipcRenderer.send('action', { type:'edit-entry', payload:{ taskId:popupCtx.task.id, entryIndex:popupCtx.entryIndex, startMs, endMs, note, name, subId } });
+    // 2.19.8: solo va lo que has cambiado, y a la entrada que abriste (se busca por su hora de
+    // inicio): con la ventana abierta puede pausarse, moverse o borrarse desde otro sitio.
+    const entryIndex = indiceVivo(popupCtx.task.id, popupCtx.start);
+    if (entryIndex < 0) { closePopup(); showAlertPopup('Esa entrada ha cambiado o ya no está. No se ha guardado nada: ábrela otra vez.'); return; }
+    const cambios = textosCambiados();
+    if (cambiaInicio) cambios.startMs = startMs;
+    if (cambiaFin) cambios.endMs = endMs;
+    if (Object.keys(cambios).length) ipcRenderer.send('action', { type:'edit-entry', payload:{ taskId:popupCtx.task.id, entryIndex, ...cambios } });
   }
   closePopup();
 }
 
 function deletePopupEntry() {
   if (popupMode !== 'edit') return;
-  const tarea = popupCtx.task, idx = popupCtx.entryIndex, ent = tarea.entries[idx];
-  if (ent) borrarAnimado(tarea.id, ent.start, () => {
-    const ahora = (currentState.tasks || []).find(t => t.id === tarea.id);
-    const j = ahora ? findEntryIndex(ahora, ent.start, idx) : -1;
-    if (j >= 0) ipcRenderer.send('action', { type:'delete-entry', payload:{ taskId: tarea.id, entryIndex: j } });
-  });
-  else ipcRenderer.send('action', { type:'delete-entry', payload:{ taskId: tarea.id, entryIndex: idx } });
+  const id = popupCtx.task.id, start = popupCtx.start;
+  if (indiceVivo(id, start) >= 0) borrarAnimado(id, start, () => enviarEntrada('delete-entry', id, start));
   closePopup();
 }
 
 // ---------- Week nav ----------
 // 2.11: la semana nueva entra deslizándose desde el lado hacia el que se va.
 function deslizarSemana(dir) { Mov.deslizar(document.getElementById('weekHeader'), dir); Mov.deslizar(document.getElementById('gridBody'), dir); }
-function prevWeek() { viewWeekStart = addDays(viewWeekStart,-7); renderWeek(); renderMiniCal(); deslizarSemana(-1); }
-function nextWeek() { viewWeekStart = addDays(viewWeekStart,7); renderWeek(); renderMiniCal(); deslizarSemana(1); }
+function irASemana(dir) {
+  viewWeekStart = addDays(viewWeekStart, 7 * dir);
+  miniViewYear = viewWeekStart.getFullYear(); miniViewMonth = viewWeekStart.getMonth();   // 2.19.8: el mes pequeño y las horas de la semana, a la vez
+  renderWeek(); renderMiniCal(); renderDayTotals(); deslizarSemana(dir);
+}
+function prevWeek() { irASemana(-1); }
+function nextWeek() { irASemana(1); }
 
 // ---------- Export ----------
 // Al pulsar "Exportar CSV" se abre un popup para elegir QUÉ días exportar; luego
@@ -3695,7 +3752,7 @@ async function confirmExport() {
 
 function closeWin() { ipcRenderer.send('action', { type:'close-calendar' }); }
 
-setInterval(() => { if (currentState) renderWeek(); }, 60000);
+setInterval(() => { if (!currentState) return; if (refrescarHoy()) renderAll(); else renderWeek(); }, 60000);
 </script>
 </body>
 </html>

@@ -556,7 +556,7 @@ const { ipcRenderer } = require('electron');
 let currentState = null;
 let colorPopupTaskId = null;
 let archivePopupTaskId = null;
-let lastNoteTaskId = null;
+let claveNota = null, ratoNota = null, notaSucia = false, memoSucio = false;   // la nota del rato en marcha (ver el pintado)
 let lastMemoTaskId = null;
 
 const SVG_PLAY = `<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 2l7 4-7 4V2z"/></svg>`;
@@ -831,7 +831,7 @@ function renderHero(active) {
   document.getElementById('heroDot').style.background = active.color;
   card.style.setProperty('--tc', active.color);   // la tarjeta se tiñe del color de la tarea
   document.getElementById('heroDot').onclick = () => openColorPopup(active.id);
-  document.getElementById('heroPause').onclick = () => switchTask(active.id);
+  document.getElementById('heroPause').onclick = () => { flushActiveNote(); ipcRenderer.send('action', { type:'pause' }); };   // 2.19.8: con una subtarea, switchTask la cambiaba por la tarea
   document.getElementById('heroRename').onclick = () => renameActiveTask(active);
 }
 
@@ -950,19 +950,25 @@ function render(state) {
     if (memoRow) memoRow.classList.add('visible');
     // Solo rellenamos los campos cuando CAMBIA la tarea activa, no en cada refresco (el
     // estado llega cada segundo): si no, le borraríamos al usuario lo que está escribiendo.
-    if (active.id !== lastNoteTaskId) {
-      lastNoteTaskId = active.id;
-      const lastEntry = active.entries[active.entries.length - 1];
-      noteInput.value = (lastEntry && lastEntry.note) || '';
-    }
-    if (active.id !== lastMemoTaskId) {
-      lastMemoTaskId = active.id;
-      if (memoInput) memoInput.value = active.memo || '';
+    // 2.19.8: la nota es de cada RATO, no de la tarea: al cambiar de rato (otro, otra subtarea) se
+    // guarda lo que quedara a medias en el suyo y se pone la del nuevo. Y si se cambia desde otro
+    // sitio sin estar escribiendo aquí, se ve lo nuevo.
+    const rato = active.entries.find(e => e.end == null);
+    const clave = active.id + '|' + (rato ? rato.start : '');
+    if (clave !== claveNota) {
+      flushActiveNote();
+      claveNota = clave; ratoNota = rato ? { taskId: active.id, start: rato.start } : null;
+      noteInput.value = (rato && rato.note) || '';
+    } else if (!notaSucia && document.activeElement !== noteInput && noteInput.value !== ((rato && rato.note) || '')) noteInput.value = (rato && rato.note) || '';
+    if (memoInput) {
+      if (active.id !== lastMemoTaskId) { flushMemo(); lastMemoTaskId = active.id; memoInput.value = active.memo || ''; }
+      else if (!memoSucio && document.activeElement !== memoInput && memoInput.value !== (active.memo || '')) memoInput.value = active.memo || '';
     }
   } else {
     noteRow.classList.remove('visible');
     if (memoRow) memoRow.classList.remove('visible');
-    lastNoteTaskId = null;
+    flushActiveNote(); flushMemo();
+    claveNota = null; ratoNota = null;
     lastMemoTaskId = null;
   }
 
@@ -1198,7 +1204,7 @@ function renderDash(state, forzar) {
   // Por sección
   const secs = new Map();
   porTarea.forEach(x => {
-    const g = x.t.archived && x.t.groupId ? (state.groups || []).find(y => y.id === x.t.groupId) : null;
+    const g = x.t.groupId ? (state.groups || []).find(y => y.id === x.t.groupId) : null;
     const k = g ? g.id : '';
     const s = secs.get(k) || { nombre: g ? g.name : 'Sin sección', color: g ? dashColorSeccion(g) : '#8b93a7', ms: 0 };
     s.ms += x.ms; secs.set(k, s);
@@ -1249,11 +1255,9 @@ document.getElementById('dash').addEventListener('scroll', () => dashTip(null), 
 
 let activeNoteDebounce = null;
 document.getElementById('activeNoteInput').addEventListener('input', () => {
+  notaSucia = true;
   clearTimeout(activeNoteDebounce);
-  const note = document.getElementById('activeNoteInput').value;
-  activeNoteDebounce = setTimeout(() => {
-    ipcRenderer.send('action', { type:'set-active-note', payload:{ note } });
-  }, 500);
+  activeNoteDebounce = setTimeout(flushActiveNote, 500);
 });
 
 // Envía la nota pendiente YA (sin esperar al debounce). Se llama justo antes de
@@ -1264,20 +1268,23 @@ let taskMemoDebounce = null;
 (function wireTaskMemo() {
   const el = document.getElementById('taskMemoInput');
   if (!el) return;
-  const send = () => {
-    if (!currentState || !currentState.activeTaskId) return;
-    ipcRenderer.send('action', { type:'set-task-memo', payload:{ taskId: currentState.activeTaskId, memo: el.value } });
-  };
-  el.addEventListener('input', () => { clearTimeout(taskMemoDebounce); taskMemoDebounce = setTimeout(send, 400); });
-  el.addEventListener('change', send);
-  el.addEventListener('blur', () => { clearTimeout(taskMemoDebounce); taskMemoDebounce = null; send(); });
+  el.addEventListener('input', () => { memoSucio = true; clearTimeout(taskMemoDebounce); taskMemoDebounce = setTimeout(flushMemo, 400); });
+  el.addEventListener('change', flushMemo);
+  el.addEventListener('blur', flushMemo);
 })();
+// Solo se manda si se ha tocado, y a la tarea en la que se escribió (lastMemoTaskId).
+function flushMemo() {
+  clearTimeout(taskMemoDebounce); taskMemoDebounce = null;
+  if (!memoSucio) return;
+  memoSucio = false;
+  if (lastMemoTaskId) ipcRenderer.send('action', { type:'set-task-memo', payload:{ taskId: lastMemoTaskId, memo: document.getElementById('taskMemoInput').value } });
+}
 
 function flushActiveNote() {
   if (activeNoteDebounce) { clearTimeout(activeNoteDebounce); activeNoteDebounce = null; }
-  if (!currentState || !currentState.activeTaskId) return;
-  const note = document.getElementById('activeNoteInput').value;
-  ipcRenderer.send('action', { type:'set-active-note', payload:{ note } });
+  if (!notaSucia) return;   // 2.19.8: sin haber escrito nada no se manda (pisaba la nota con la de antes)
+  notaSucia = false;
+  if (ratoNota) ipcRenderer.send('action', { type:'set-active-note', payload:{ note: document.getElementById('activeNoteInput').value, ...ratoNota } });
 }
 
 async function abrirImpute() {

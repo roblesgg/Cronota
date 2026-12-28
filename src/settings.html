@@ -1400,21 +1400,13 @@ function buildDockSwatches() {
 }
 
 // Vista previa en vivo de la barra (sin tener que darle a Guardar).
+const dockEnviados = new Set();   // lo ya mandado desde el último guardado: si vuelves al valor de antes, también se manda
 function previewDock() {
-  const sel = document.getElementById('dockDisplay').value;
+  // 2.19.8: solo lo que se ha tocado aquí (ver save()).
+  const ahora = leerAjustes(), dock = {};
+  Object.keys(ahora).forEach(k => { if (/^dock/.test(k) && k !== 'dockMode' && (!ajustesBase || ahora[k] !== ajustesBase[k] || dockEnviados.has(k))) { dock[k] = ahora[k]; dockEnviados.add(k); } });
   ipcRenderer.send('action', { type:'set-dock-config', payload:{
-    dockAnchor,
-    dockBarColor: dockColor,
-    dockBarWidth: parseInt(document.getElementById('dockBarWidth').value) || 7,
-    dockBarLength: parseInt(document.getElementById('dockBarLength').value) || 110,
-    dockBarPos: parseInt(document.getElementById('dockBarPos').value),
-    dockBarOffset: parseInt(document.getElementById('dockBarOffset').value) || 0,
-    dockBarOpacity: parseInt(document.getElementById('dockBarOpacity').value) || 30,
-    dockBarGlass: document.getElementById('dockBarGlass').checked,
-    dockNearDistance: parseInt(document.getElementById('dockNearDistance').value) || 45,
-    dockDisplayId: sel ? Number(sel) : null,
-    dockCloseMode,
-    dockCloseSeconds: parseFloat(document.getElementById('dockCloseSeconds').value),
+    ...dock,
     // Hace que la barrita se vea aunque el panel esté abierto, para poder ir viendo
     // el cambio mientras se arrastra el deslizador.
     preview: true,
@@ -1472,6 +1464,7 @@ ipcRenderer.on('displays', (_, list) => {
     }
     sel.value = String(pendingDisplayId);
   }
+  if (ajustesBase) { const a = leerAjustes(); ajustesBase.dockDisplayId = a.dockDisplayId; ajustesBase.avisosPantalla = a.avisosPantalla; }
 });
 
 // ---------- Dibujos de los ajustes ----------
@@ -1702,6 +1695,10 @@ function pintarVersionNueva(v) {
 }
 ipcRenderer.on('version-nueva', (_, v) => pintarVersionNueva(v));
 ipcRenderer.on('settings', (_, s) => {
+  // 2.19.8: pueden llegar con la página abierta (del otro PC): lo que se acabe de tocar aquí se
+  // guarda antes de volver a rellenar los campos.
+  if (ajustesCargados && guardadoPendiente) s = { ...s, ...save() };
+  ajustesCargados = false;
   if (s.appVersion) document.getElementById('versionPie').textContent = 'Cronota ' + s.appVersion + (s.isStore ? ' · Microsoft Store' : ' · en desarrollo');
   pintarVersionNueva(s.versionNueva);
   document.getElementById('reminderMinutes').value = s.reminderMinutes || 10;
@@ -1715,7 +1712,7 @@ ipcRenderer.on('settings', (_, s) => {
   tutorialSeen = s.tutorialSeenSteps || [];
   setTimeout(maybeStartTutorial, 60);   // tras pintar temas, colores y la barra flotante
   setTimeout(pintarDibujos, 0);   // cuando ya están puestos todos los valores
-  setTimeout(() => { ajustesCargados = true; }, 0);   // 2.14: desde aquí, cada cambio se guarda solo
+  setTimeout(() => { ajustesBase = leerAjustes(); ajustesCargados = true; }, 0);   // 2.14: desde aquí, cada cambio se guarda solo
 
   const escala = Math.max(80, Math.min(150, Number(s.widgetScale) || 110));
   document.getElementById('widgetScale').value = escala;
@@ -1795,6 +1792,8 @@ ipcRenderer.on('settings', (_, s) => {
 // y «Cancelar» no deshacía los primeros). Cualquier cambio en la página guarda medio segundo
 // después. El vínculo de Outlook va aparte, con su botón «Conectar».
 let guardadoPendiente = null;
+window.addEventListener('beforeunload', () => { if (guardadoPendiente) save(); });   // 2.19.8: cerrar Ajustes nada más tocar algo no lo pierde
+let ajustesBase = null;        // lo que había en los campos la última vez que se guardó o llegó
 let ajustesCargados = false;   // hasta que llegan los ajustes y se rellenan los campos
 function guardarEnUnRato() {
   if (!ajustesCargados) return;   // mientras se rellenan los campos al abrir, no
@@ -1808,11 +1807,11 @@ function guardarEnUnRato() {
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.app button, .app [role="button"], .app .swatch')) guardarEnUnRato(); });
 document.getElementById('outlookIcsUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') conectarOutlook(); });
 
-function save() {
+function leerAjustes() {
   const mins = parseInt(document.getElementById('reminderMinutes').value) || 10;
   const archiveDaysVal = parseInt(document.getElementById('archiveDays').value);
   const sel = document.getElementById('dockDisplay').value;
-  ipcRenderer.send('action', { type:'save-settings', payload:{
+  return {
     avisosPantalla: document.getElementById('avisosPantalla').value || 'barra',   // 2.16
     reminderMinutes: Math.max(1, Math.min(120, mins)),
     archiveDays: Math.max(0, Math.min(365, isNaN(archiveDaysVal) ? 30 : archiveDaysVal)),
@@ -1837,7 +1836,18 @@ function save() {
     dockNearDistance: parseInt(document.getElementById('dockNearDistance').value) || 45,
     dockCloseMode,
     dockCloseSeconds: parseFloat(document.getElementById('dockCloseSeconds').value),
-  } });
+  };
+}
+// 2.19.8: solo se manda lo que se ha cambiado AQUÍ. Antes iban todos los campos en cada clic y
+// deshacían lo cambiado fuera (la barra arrastrada a otro borde, el tema puesto en el otro PC).
+function save() {
+  clearTimeout(guardadoPendiente); guardadoPendiente = null;
+  const ahora = leerAjustes(), cambios = {};
+  Object.keys(ahora).forEach(k => { if (!ajustesBase || JSON.stringify(ahora[k]) !== JSON.stringify(ajustesBase[k]) || dockEnviados.has(k)) cambios[k] = ahora[k]; });
+  dockEnviados.clear();
+  ajustesBase = ahora;
+  if (Object.keys(cambios).length) ipcRenderer.send('action', { type:'save-settings', payload: cambios });
+  return cambios;
 }
 let toastTimer = null;
 // ── Sugerencias (2.16) ──

@@ -726,8 +726,11 @@ function zoomEn(d, cx, cy) {
 function encuadrar(animado) {
   const ns = notasVisibles();
   if (!ns.length) { vista = { x: 40, y: 30, z: 1 }; aplicarVista(); return; }
-  const xs = ns.map(n => n.x), ys = ns.map(n => n.y);
-  const minX = Math.min(...xs), minY = Math.min(...ys), maxX = Math.max(...xs) + ANCHO_NOTA, maxY = Math.max(...ys) + 140;
+  // 2.19.8: donde están DIBUJADAS (en cuadrícula, filas o columnas no es su sitio en el mapa libre).
+  const cajas = [...lienzo.querySelectorAll('.nota[data-id]:not(.borrador)')].map(e => [parseFloat(e.style.left), parseFloat(e.style.top), e.offsetWidth || ANCHO_NOTA, e.offsetHeight || 140]).filter(c => Number.isFinite(c[0]) && Number.isFinite(c[1]));
+  const cj = cajas.length ? cajas : ns.map(n => [n.x, n.y, ANCHO_NOTA, 140]);
+  const cabs = lienzo.querySelector('.grupo-cab') ? 42 : 0;   // los títulos de las columnas, encima
+  const minX = Math.min(...cj.map(c => c[0])), minY = Math.min(...cj.map(c => c[1])) - cabs, maxX = Math.max(...cj.map(c => c[0] + c[2])), maxY = Math.max(...cj.map(c => c[1] + c[3]));
   const r = mapa.getBoundingClientRect();
   // Arriba se deja sitio para los botones de ordenar.
   const arriba = 58;
@@ -835,7 +838,7 @@ mapa.addEventListener('drop', async (e) => {
     return;
   }
   const p = aMapa(e.clientX, e.clientY);
-  const r = await archivos('soltar', { rutas, x: p.x - 40, y: p.y - 40, seccion: filtroSeccion || null });
+  const r = await archivos('soltar', { rutas, x: p.x - 40, y: p.y - 40, seccion: filtroSeccion || null, pizarra: pizarraVista() || null });
   if (r && r.avisos && r.avisos.length) confirmar('Algunos no se han añadido', r.avisos.join('\n'), 'Vale', () => {});
 });
 // Visor: imágenes y PDF dentro; texto, también; lo demás, con su programa.
@@ -883,7 +886,13 @@ function elegidas() { return notasActuales().filter(n => seleccion.has(n.id)); }
 // Nota nueva: se abre la ventana completa de la nota (editor con formato y propiedades) y, al
 // guardar, la nota cae en el sitio donde se pidió.
 let borrador = null;   // { x, y } mientras se escribe una nota nueva
+// 2.19.8: con la caja cerrada no hay dónde guardarla (se escribía y se perdía sin avisar).
+function cajaCerrada() {
+  if (!enCaja || vistaActual === 'caja-mapa') return false;
+  avisar('Abre la caja fuerte para escribir en ella'); return true;
+}
 function nuevaNotaEn(x, y, inicial, extra) {
+  if (cajaCerrada()) return;
   cerrarPopNota();
   extra = extra || {};
   borrador = { x, y };
@@ -924,6 +933,7 @@ ipcRenderer.on('state', (_, s) => {
   if (enCaja) mostrarVista();
   pintarPizarras();
   pintar();
+  revisarNotaAbierta();
   pintarBotonCaja();
   if (!antes && primeraVez) { primeraVez = false; setTimeout(() => encuadrar(false), 50); }
 });
@@ -961,7 +971,7 @@ function encaja(n) { return (!filtroSeccion || n.seccion === filtroSeccion) && (
 let arrastrandoNota = false, firmaPintada = '';
 function pintar(forzar) {
   if (!currentState || arrastrandoNota) return;
-  const firma = JSON.stringify([notasActuales(), enCaja, modo, currentState.groups, currentState.palettes, filtroSeccion, busqueda, verHechas, new Date().getMinutes()]);
+  const firma = JSON.stringify([notasActuales(), enCaja, modo, seccionesTareas(), filtroSeccion, busqueda, verHechas, new Date().getMinutes()]);
   if (!forzar && firma === firmaPintada) return;
   firmaPintada = firma;
   pintarFiltros();
@@ -1295,14 +1305,15 @@ function grupos(lista, forzado, todas) {
     lista.forEach(n => meter(g, n, n.urgencia || ''));
     return fin(g);
   }
-  // Por fecha: la más próxima entre vencimiento y recordatorio.
+  // Por fecha: el vencimiento o, si no tiene, el recordatorio.
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   const g = [['vencidas', 'Vencidas', '#f87171'], ['hoy', 'Hoy', '#fbbf24'], ['manana', 'Mañana', '#fb923c'], ['semana', 'Esta semana', '#34d399'], ['luego', 'Más adelante', '#60a5fa'], ['sin', 'Sin fecha', null]].map(([c, nombre, color]) => ({ clave: c, nombre, color, notas: [] }));
   lista.forEach(n => {
-    const fechas = [n.vence, n.recordatorio].filter(Boolean);
+    // 2.19.8: manda el vencimiento; el recordatorio solo si no lo tiene (uno que ya sonó la dejaba en «Vencidas»).
+    const t = n.vence || (!n.hecha && n.recordatorio) || null;
     let k = 'sin';
-    if (fechas.length) {
-      const t = Math.min(...fechas), dd = Math.floor((new Date(t).setHours(0, 0, 0, 0) - hoy) / 86400000);
+    if (t) {
+      const dd = Math.floor((new Date(t).setHours(0, 0, 0, 0) - hoy) / 86400000);
       k = (!n.hecha && t < Date.now() && dd < 0) || (n.vence && dd < 0) ? 'vencidas' : dd <= 0 ? 'hoy' : dd === 1 ? 'manana' : dd < 7 ? 'semana' : 'luego';
     }
     meter(g, n, k);
@@ -1654,15 +1665,19 @@ function trozosMd(s, base) {
   while (i < s.length) {
     const u = (i === 0 || /[\s(]/.test(s[i - 1]) || s[i] === '[') ? s.slice(i).match(RE_ENLACE_MD) : null;
     if (u) { if (!txt) desde = i; txt += u[0]; i += u[0].length; continue; }
-    let hecho = false;
+    let hecho = false, fuera = false;
     for (const [m, tag] of REGLAS_MD) {
       if (!s.startsWith(m, i)) continue;
       const ini = i + m.length;
-      if (m.length === 1 && (ini >= s.length || s[ini] === m || s[ini] === ' ')) continue;   // * suelto o el de **
+      if (m.length === 1 && !(m === '*' && fuera) && (ini >= s.length || s[ini] === m || s[ini] === ' ')) continue;   // * suelto o el de **
       if (m === '_' && LETRA.test(s[i - 1] || '')) continue;                                 // nombre_de_algo
       let j = s.indexOf(m, ini);
       while (j >= 0 && ((m === '*' && s[j + 1] === '*') || (m === '_' && LETRA.test(s[j + 1] || '')))) j = s.indexOf(m, j + (m === '*' ? 2 : 1));
       if (j < 0 || j === ini) continue;                                                      // sin cierre, o vacía
+      // «***texto***» o «**una *dos***»: el primer asterisco del cierre es de la cursiva de dentro.
+      if (m === '**' && s[j + 2] === '*' && s[j + 3] !== '*' && s.slice(ini, j).split('**').join('').split('*').length % 2 === 0) j++;
+      // «***una** dos*»: la negrita está al principio de la cursiva; la de fuera es la cursiva.
+      if (m === '**' && s[ini] === '*' && s[ini + 1] !== '*' && s.slice(ini, j).split('**').join('').split('*').length % 2 === 0 && s.slice(j + 2).split('**').join('').includes('*')) { fuera = true; continue; }
       if (m.length === 1 && s[j - 1] === ' ') continue;
       soltar();
       out.push({ tag, m, inner: s.slice(ini, j), ini: base + i, fin: base + j + m.length });
@@ -1673,9 +1688,16 @@ function trozosMd(s, base) {
   soltar();
   return out;
 }
-// Las parejas vacías que quedan al dar a negrita sin escribir nada (o al borrar lo de dentro).
-const PAREJA_VACIA = new RegExp('\\*\\*\\*\\*(?!\\*)|~~~~|====|' + BT + BT + '(?!' + BT + ')', 'g');
-function limpiarVacias(l) { return /^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l) ? l : l.replace(PAREJA_VACIA, ''); }
+// La pareja vacía que queda al dar a negrita sin escribir nada (o al borrar lo de dentro): se quita al
+// salir de la línea. 2.19.8: solo ESA, que se apunta al ponerla; antes se borraba todo lo que se
+// pareciera («=====», «**** ****», un bloque de código) y se perdía lo que habías escrito.
+let parVacio = null;   // { i, pos, m }
+function quitarParVacio() {
+  const p = parVacio; parVacio = null;
+  const l = p && vivoLineas[p.i];
+  if (l && l.startsWith(p.m + p.m, p.pos)) { vivoLineas[p.i] = l.slice(0, p.pos) + l.slice(p.pos + 2 * p.m.length); return true; }
+  return false;
+}
 function enlacesMd(h) {
   return h.replace(/\[([^\]]+)\]\(((?:https?:\/\/|www\.)[^\s)]+)\)|((?:https?:\/\/|www\.)[^\s<]*[^\s<.,;:!?)\]'"])/gi, (m, txt, url, suelto) => {
     const u = url || suelto;
@@ -1684,7 +1706,7 @@ function enlacesMd(h) {
 }
 function mdLinea(t) {
   return trozosMd(String(t || '')).map(x => !x.tag ? enlacesMd(esc(x.t))
-    : '<' + x.tag + '>' + (x.tag === 'code' ? esc(x.inner) : enlacesMd(esc(x.inner))) + '</' + x.tag + '>').join('');
+    : '<' + x.tag + '>' + (x.tag === 'code' ? esc(x.inner) : mdLinea(x.inner)) + '</' + x.tag + '>').join('');
 }
 function pintarMarkdown(cont, texto, idNota) {
   cont.innerHTML = '';
@@ -1737,13 +1759,26 @@ function pintarMarkdown(cont, texto, idNota) {
 function tramoCon(l, m, a, b) {
   const pl = (l.match(PREFIJO_MD) || [''])[0].length;
   const iguales = m === '**' ? ['**', '__'] : m === '*' ? ['*', '_'] : [m];
-  return trozosMd(l.slice(pl), pl).find(x => x.tag && iguales.includes(x.m) && a >= x.ini && b <= x.fin) || null;
+  const busca = (s, base) => {   // también dentro de otra marca («***x***» tiene las dos)
+    for (const x of trozosMd(s, base)) {
+      if (!x.tag || a < x.ini || b > x.fin) continue;
+      if (iguales.includes(x.m)) return x;
+      return x.tag === 'code' ? null : busca(x.inner, x.ini + x.m.length);
+    }
+    return null;
+  };
+  return busca(l.slice(pl), pl);
 }
 function mdEnvolver(pre, post) {
   if (vivoMulti) { if (pre !== '[') mdEnvolverVarias(pre); return; }   // 2.19.6: varias líneas
   if (vivoActiva < 0) vivoActivar(vivoLineas.length - 1, null);
   const el = vivoEl(); let [a, b] = vivoSeleccion(el);
-  const l = vivoLineas[vivoActiva];
+  let l = vivoLineas[vivoActiva];
+  if (parVacio && parVacio.i === vivoActiva) {
+    const p = parVacio, largo = 2 * p.m.length;
+    if (a !== b) parVacio = null;   // el estilo va a lo seleccionado: esa pareja ya no se toca
+    else if ((a < p.pos || a > p.pos + largo) && quitarParVacio()) { l = vivoLineas[vivoActiva]; if (a > p.pos) a = b = a - largo; }   // se dejó en otro punto de la línea
+  }
   if (pre !== '[') {
     const n = pre.length, t = tramoCon(l, pre, a, b);
     if (a === b) {
@@ -1751,15 +1786,21 @@ function mdEnvolver(pre, post) {
       if (t) { vivoPintar([t.fin, t.fin]); return; }   // dentro: sales y sigues normal
       if (l.slice(a - n, a) === pre && l.startsWith(pre, a)) { vivoLineas[vivoActiva] = l.slice(0, a - n) + l.slice(a + n); vivoPintar([a - n, a - n]); return; }
       vivoLineas[vivoActiva] = l.slice(0, a) + pre + post + l.slice(a);
+      parVacio = { i: vivoActiva, pos: a, m: pre };
       vivoPintar([a + n, a + n]);
       return;
     }
     // Lo seleccionado ya tiene ese estilo (dentro de un tramo, o con sus marcas): se le quita solo a eso.
     if (t) {
-      const ia = Math.max(a, t.ini + n), ib = Math.min(b, t.fin - n);
+      let ia = Math.max(a, t.ini + n), ib = Math.min(b, t.fin - n);
+      const soloMarcas = (x) => /^[*_~=]*$/.test(x);   // entre medias solo hay otra marca: el estilo se quita entero
+      if (soloMarcas(l.slice(t.ini + n, ia)) && soloMarcas(l.slice(ib, t.fin - n))) { ia = t.ini + n; ib = t.fin - n; }
+      // Si hay otro estilo dentro, entero a un lado u otro; y los espacios, fuera de las marcas.
+      trozosMd(l.slice(t.ini + n, t.fin - n), t.ini + n).forEach(x => { if (x.tag && x.ini < ib && x.fin > ia) { ia = Math.min(ia, x.ini); ib = Math.max(ib, x.fin); } });
+      const con = (x) => x.trim() ? x.match(/^\s*/)[0] + pre + x.trim() + pre + x.match(/\s*$/)[0] : x;
       const antes = l.slice(t.ini + n, ia), sel = l.slice(ia, ib), despues = l.slice(ib, t.fin - n);
-      vivoLineas[vivoActiva] = l.slice(0, t.ini) + (antes ? pre + antes + pre : '') + sel + (despues ? pre + despues + pre : '') + l.slice(t.fin);
-      const s0 = t.ini + (antes ? antes.length + 2 * n : 0);
+      vivoLineas[vivoActiva] = l.slice(0, t.ini) + con(antes) + sel + con(despues) + l.slice(t.fin);
+      const s0 = t.ini + con(antes).length;
       vivoPintar([s0, s0 + sel.length]); return;
     }
     // Sin los espacios de los bordes (el doble clic a veces coge el de detrás) y sin anidar.
@@ -1858,11 +1899,41 @@ document.querySelectorAll('#mdBarra [data-md]').forEach(b => { b.addEventListene
 const vivo = document.getElementById('pnVivo');
 let vivoLineas = [''], vivoActiva = -1;
 const vivoEl = () => vivo.querySelector('.vivo-linea.activa');
+// 2.19.8: Ctrl+Z / Ctrl+Y dentro de la nota abierta (el del navegador no sirve: cada línea se repinta).
+let vivoHist = [{ t: '', par: null }],   // par: la pareja sin nada dentro que había entonces
+     vivoHistI = 0, vivoHistT = 0, vivoEscribiendo = false;
+function vivoApuntar() {
+  const t = vivoLineas.join('\n'); if (t === vivoHist[vivoHistI].t) return;
+  const seguido = vivoEscribiendo && Date.now() - vivoHistT < 700 && vivoHistI > 0 && vivoHistI === vivoHist.length - 1;   // lo tecleado seguido, de una vez
+  if (seguido) vivoHist[vivoHistI] = { t, par: parVacio };
+  else { vivoHist = vivoHist.slice(0, vivoHistI + 1).concat([{ t, par: parVacio }]).slice(-200); vivoHistI = vivoHist.length - 1; }
+  vivoHistT = vivoEscribiendo ? Date.now() : 0;
+}
+function vivoDeshacer(dir) {
+  const j = vivoHistI + dir; if (j < 0 || j >= vivoHist.length) return;
+  const antes = vivoHist[vivoHistI].t, { t, par } = vivoHist[j];
+  let fin = 0; while (fin < antes.length && fin < t.length && antes[antes.length - 1 - fin] === t[t.length - 1 - fin]) fin++;
+  let ini = 0; while (ini < antes.length && ini < t.length && antes[ini] === t[ini]) ini++;
+  const hasta = t.slice(0, Math.max(ini, t.length - fin)).split('\n');   // el cursor, al final de lo que ha cambiado
+  if (vivoMulti) salirMulti();
+  vivoHistI = j; vivoHistT = 0; parVacio = par;   // si volvía a una pareja sin nada dentro, el cursor va dentro
+  vivoLineas = t.split('\n'); vivoActiva = par ? par.i : hasta.length - 1;
+  const c = par ? par.pos + par.m.length : hasta[hasta.length - 1].length;
+  vivoPintar([c, c]);
+}
+function vivoTeclaDeshacer(e) {
+  const k = e.key.toLowerCase();
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y')) return false;
+  e.preventDefault(); e.stopPropagation();
+  vivoDeshacer(k === 'y' || e.shiftKey ? 1 : -1);
+  return true;
+}
 function vivoSync() {
+  vivoApuntar();
   document.getElementById('pnTexto').value = vivoLineas.join('\n');
   vivo.classList.toggle('vacio', vivoLineas.length === 1 && !vivoLineas[0] && vivoActiva < 0);
 }
-function vivoPoner(texto) { vivoLineas = String(texto || '').split('\n'); vivoActiva = -1; vivoPintar(); }
+function vivoPoner(texto) { vivoLineas = String(texto || '').split('\n'); vivoActiva = -1; parVacio = null; vivoHist = [{ t: vivoLineas.join('\n'), par: null }]; vivoHistI = 0; vivoHistT = 0; vivoPintar(); }
 // Resalta la línea que se edita: el texto es el mismo (con sus marcas) pero con su estilo, y las
 // marcas en tenue. Como el texto no cambia, el cursor se recoloca por posición.
 function resaltarLinea(l) {
@@ -1873,7 +1944,8 @@ function resaltarLinea(l) {
   else if ((m = l.match(/^(\s*(?:-\s*)?\[(?: |x|X)\]\s?|\s*[-*•]\s+|\s*\d+[.)]\s+)(.*)$/))) { pre = mk(m[1]); resto = m[2]; }
   else if ((m = l.match(/^(>\s?)(.*)$/))) { pre = mk(m[1]); resto = m[2]; clase = 'cita'; }
   // En línea: cada marca a su sitio, con el trozo de dentro con su estilo (el mismo lector que las demás líneas).
-  const html = trozosMd(resto).map(x => x.tag ? mk(x.m) + '<' + x.tag + '>' + esc(x.inner) + '</' + x.tag + '>' + mk(x.m) : esc(x.t)).join('');
+  const pinta = (s) => trozosMd(s).map(x => x.tag ? mk(x.m) + '<' + x.tag + '>' + (x.tag === 'code' ? esc(x.inner) : pinta(x.inner)) + '</' + x.tag + '>' + mk(x.m) : esc(x.t)).join('');
+  const html = pinta(resto);
   return pre + (clase ? '<span class="' + clase + '">' + html + '</span>' : html) || '';
 }
 // Posición del cursor dentro de la línea activa (en caracteres).
@@ -1898,7 +1970,7 @@ function vivoCursor(el, a, b) {
   const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
 }
 function vivoPintar(cursor) {
-  vivoLineas = vivoLineas.map((l, i) => i === vivoActiva ? l : limpiarVacias(l));
+  if (parVacio && parVacio.i !== vivoActiva) quitarParVacio();
   vivo.innerHTML = '';
   vivoLineas.forEach((l, i) => {
     const el = document.createElement('div');
@@ -1929,14 +2001,25 @@ function vivoPintar(cursor) {
 // Lo que no se ve de una línea (marcas de estilo y la parte de la dirección de un enlace), en bruto.
 function ocultasDe(bruto, desde) {
   const oc = new Set();
-  trozosMd(bruto.slice(desde), desde).forEach(x => {
-    if (x.tag) { for (let k = 0; k < x.m.length; k++) { oc.add(x.ini + k); oc.add(x.fin - 1 - k); } return; }
-    const re = /\[([^\]]+)\]\(((?:https?:\/\/|www\.)[^\s)]+)\)/gi; let m;
+  const tapar = (a, b) => { for (let k = a; k < b; k++) oc.add(k); };
+  const ver = (s, base) => trozosMd(s, base).forEach(x => {
+    if (x.tag) {
+      tapar(x.ini, x.ini + x.m.length); tapar(x.fin - x.m.length, x.fin);
+      if (x.tag !== 'code') ver(x.inner, x.ini + x.m.length);
+      return;
+    }
+    const re = /\[([^\]]+)\]\(((?:https?:\/\/|www\.)[^\s)]+)\)|((?:https?:\/\/|www\.)[^\s<]*[^\s<.,;:!?)\]'"])/gi; let m;
     while ((m = re.exec(x.t))) {
-      const a = x.ini + m.index; oc.add(a);
-      for (let k = a + 1 + m[1].length; k < a + m[0].length; k++) oc.add(k);
+      const a = x.ini + m.index, z = a + m[0].length;
+      if (m[1]) { oc.add(a); tapar(a + 1 + m[1].length, z); continue; }
+      // 2.19.8: una dirección suelta sale abreviada (ver abreviarEnlace): lo que no se ve también se salta.
+      const p = a + m[0].match(/^(?:https?:\/\/)?(?:www\.)?/i)[0].length;
+      tapar(a, p);
+      let f = z; if (f > p && bruto[f - 1] === '/') { f--; oc.add(f); }
+      if (f - p > 34) tapar(p + 33, f);   // se ven 32 y el «…», que hace de la siguiente
     }
   });
+  ver(bruto.slice(desde), desde);
   return oc;
 }
 function vivoPosEnBruto(bruto, visible) {
@@ -2059,7 +2142,7 @@ function vivoTeclaMulti(e) {
   if (ctrl && kl === 'a') { e.preventDefault(); vivoSeleccionarTodo(); return; }
   if (ctrl && (kl === 'c' || kl === 'x')) {
     e.preventDefault();
-    try { portapapeles().writeText(vivoTextoSel()); } catch {}
+    try { portapapeles().writeText(vivoTextoSel()); } catch { return; }   // sin poder copiar no se corta
     if (kl === 'x') { const p = vivoBorrarSel(); if (p != null) vivoPintar([p, p]); }
     return;
   }
@@ -2068,6 +2151,7 @@ function vivoTeclaMulti(e) {
     let img = null, t = '';
     try { img = portapapeles().readImage(); t = portapapeles().readText().replace(/\r/g, ''); } catch {}
     if (img && !img.isEmpty() && !t) { try { pegarImagenEnNota(new Blob([img.toPNG()], { type: 'image/png' })); } catch {} return; }
+    if (!t) return;   // 2.19.8: un archivo copiado no trae texto: antes borraba lo seleccionado
     const p = vivoBorrarSel(); if (p != null) vivoMeterTexto(p, t);
     return;
   }
@@ -2174,9 +2258,21 @@ vivo.addEventListener('input', (e) => {
   const el = e.target.closest('.vivo-linea.activa'); if (!el) return;
   const t = el.textContent;
   if (t.includes('\n')) { const partes = t.split('\n'); vivoLineas.splice(vivoActiva, 1, ...partes); vivoActiva += partes.length - 1; vivoPintar([partes[partes.length - 1].length, null]); return; }
-  vivoLineas[vivoActiva] = t; vivoSync();
+  const vieja = vivoLineas[vivoActiva];
+  vivoLineas[vivoActiva] = t;
+  vivoEscribiendo = true; vivoSync(); vivoEscribiendo = false;
+  if (parVacio && parVacio.i === vivoActiva) {   // lo escrito antes de la pareja la corre; dentro, ya no está vacía
+    const largo = 2 * parVacio.m.length, dif = t.length - vieja.length;
+    const pos = [parVacio.pos, parVacio.pos + dif].find(p => p >= 0 && t.startsWith(parVacio.m + parVacio.m, p) && t.slice(p + largo) === vieja.slice(parVacio.pos + largo)) ?? (t.slice(0, parVacio.pos + largo) === vieja.slice(0, parVacio.pos + largo) ? parVacio.pos : null);
+    parVacio = pos == null ? null : { ...parVacio, pos };
+  }
+  vivoHist[vivoHistI].par = parVacio;
   if (e.isComposing) return;
   const [a, b] = vivoSeleccion(el);
+  if (a === b && t.length < vieja.length) {   // se ha borrado lo de dentro de un estilo: queda su pareja vacía
+    const m = ['**', '~~', '==', BT].find(x => t.slice(a - x.length, a) === x && t.startsWith(x, a) && tramoCon(vieja, x, a, a));
+    if (m) { parVacio = { i: vivoActiva, pos: a - m.length, m }; vivoHist[vivoHistI].par = parVacio; }
+  }
   el.innerHTML = resaltarLinea(t);
   vivoCursor(el, a, b);
 });
@@ -2187,6 +2283,7 @@ vivo.addEventListener('paste', (e) => {
   const el = vivoEl(); if (!el) return;
   e.preventDefault();
   const pegado = (e.clipboardData.getData('text/plain') || '').replace(/\r/g, '');
+  if (!pegado) return;
   const [a, b] = vivoSeleccion(el), l = vivoLineas[vivoActiva];
   // Una dirección pegada encima de un texto seleccionado: se convierte en enlace con ese texto.
   if (a !== b && /^(?:https?:\/\/|www\.)\S+$/i.test(pegado.trim())) {
@@ -2211,13 +2308,15 @@ function siguienteMarca(l) {
   return { marca: m[0], sigue: sangria + '> ' };
 }
 vivo.addEventListener('keydown', (e) => {
+  if (vivoTeclaDeshacer(e)) return;
   if (vivoMulti) { vivoTeclaMulti(e); return; }   // 2.19: hay varias líneas seleccionadas
   const el = vivoEl(); if (!el) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); vivoSeleccionarTodo(); return; }   // 2.19: toda la nota
-  const [a, b] = vivoSeleccion(el), l = vivoLineas[vivoActiva];
+  let [a, b] = vivoSeleccion(el), l = vivoLineas[vivoActiva];
   if ((e.ctrlKey || e.metaKey) && ['b', 'i'].includes(e.key.toLowerCase())) { e.preventDefault(); MD_ACCIONES[e.key.toLowerCase()](); return; }
-  if (e.key === 'Enter' && !e.shiftKey) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {   // Ctrl+Enter cierra la nota: no mete una línea
     e.preventDefault();
+    if (parVacio && parVacio.i === vivoActiva && a === b && a === parVacio.pos + parVacio.m.length) { const p = parVacio.pos; if (quitarParVacio()) { a = b = p; l = vivoLineas[vivoActiva]; } }
     const antes = l.slice(0, a), despues = l.slice(b), sm = siguienteMarca(l);
     // Enter en un punto vacío: se acaba la lista.
     if (sm && antes.trim() === sm.marca.trim() && !despues.trim()) { vivoLineas[vivoActiva] = ''; vivoPintar([0, 0]); return; }
@@ -2235,6 +2334,7 @@ vivo.addEventListener('keydown', (e) => {
   if (e.key === 'Backspace' && a === 0 && b === 0 && vivoActiva > 0) {
     e.preventDefault();
     const prev = vivoLineas[vivoActiva - 1];
+    if (parVacio) parVacio = parVacio.i === vivoActiva ? { ...parVacio, i: vivoActiva - 1, pos: parVacio.pos + prev.length } : null;
     vivoLineas[vivoActiva - 1] = prev + l; vivoLineas.splice(vivoActiva, 1); vivoActiva--;
     vivoPintar([prev.length, prev.length]); return;
   }
@@ -2288,9 +2388,15 @@ function abrirSelector(campo, pintarDentro) {
   selectorAbierto = { el, campo };
   campo.classList.add('abierto');
   pintarDentro(el);
+  colocarSelector();
+}
+// 2.19.8: también cuando cambia lo de dentro (de la lista al calendario, que es más alto y se salía).
+function colocarSelector() {
+  if (!selectorAbierto) return;
+  const { el, campo } = selectorAbierto;
   const r = campo.getBoundingClientRect(), h = el.offsetHeight;
   el.style.left = Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, r.left)) + 'px';
-  el.style.top = (r.bottom + 6 + h < innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + 'px';
+  el.style.top = (r.bottom + 6 + h < innerHeight ? r.bottom + 6 : Math.max(8, Math.min(r.top - h - 6, innerHeight - h - 8))) + 'px';
 }
 const p2 = (x) => String(x).padStart(2, '0');
 const aTexto = (d, hora) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}` + (hora ? `T${p2(d.getHours())}:${p2(d.getMinutes())}` : '');
@@ -2425,6 +2531,7 @@ function listaSel(el, items) {
     const x = document.createElement('button'); x.type = 'button'; x.className = it.sel ? 'elegido' : '';
     if (it.color) x.style.setProperty('--c', it.color);
     x.innerHTML = (it.icono || '<i></i>') + esc(it.label);
+    x.addEventListener('mousedown', (e) => e.preventDefault());   // 2.19.8: que no se vaya el cursor de la línea (el estilo iba a la última)
     x.onclick = it.run;
     el.firstChild.appendChild(x);
   });
@@ -2487,7 +2594,7 @@ const SELECTOR_PROP = {
       ...[['1h', 'Dentro de 1 hora'], ['2h', 'Dentro de 2 horas'], ['1d', 'Dentro de 1 día'], ['2d', 'Dentro de 2 días'], ['1s', 'Dentro de 1 semana']]
         .map(([k, t]) => ({ label: t, icono: ICP.reloj, run: ponerYCerrar(() => poner(dentroDe(...RAPIDOS[k]))) })),
       { label: 'Otro…', icono: ICP.reloj, run: () => { el.innerHTML = '<div class="dentro" style="animation:none;-webkit-backdrop-filter:none;backdrop-filter:none"></div>'; selectorDentro(el.firstChild, (ms) => { poner(ms); cerrarSelector(); pintarProps(); }); } },
-      { label: 'Elegir fecha y hora…', icono: ICP.vence, run: () => calendarioEn(el, campo.value ? new Date(campo.value).getTime() : null, true, (d) => { poner(d && d.getTime()); cerrarSelector(); pintarProps(); }) },
+      { label: 'Elegir fecha y hora…', icono: ICP.vence, run: () => { calendarioEn(el, campo.value ? new Date(campo.value).getTime() : null, true, (d) => { poner(d && d.getTime()); cerrarSelector(); pintarProps(); }); colocarSelector(); } },
       ...(campo.value ? [{ label: 'Quitar recordatorio', icono: '<i></i>', run: ponerYCerrar(() => poner(null)) }] : []),
     ]);
   },
@@ -2578,8 +2685,8 @@ document.getElementById('mdMas').onclick = () => abrirSelector(document.getEleme
 // ── Propiedades de una nota ───────────────────────────────────────────────────
 let popId = null, popColor = null, popUrgencia = '', popArchivos = [];
 function aLocal(ms) { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); }
-function abrirPopNota(id, foco) {
-  const n = notasActuales().find(x => x.id === id);
+function abrirPopNota(id, foco, refrescar) {
+  const n = ((refrescar ? (enCaja ? currentState.cajaNotas : currentState.notas) : notasActuales()) || []).find(x => x.id === id);   // al refrescar puede estar ya en otra pizarra
   if (!n) return;
   borrador = null;
   document.getElementById('pnTituloPop').textContent = 'Nota';
@@ -2594,6 +2701,8 @@ function abrirPopNota(id, foco) {
   document.getElementById('pnDentro').hidden = true;
   pintarProps();
   popGuardado = JSON.stringify(datosPop()); pintarGuardado('');
+  popVisto = JSON.stringify({ ...datosDe(n), x: n.x, y: n.y });
+  if (refrescar) return;
   document.getElementById('popNotaFondo').style.display = 'block';
   document.getElementById('popNota').style.display = 'flex';
   setTimeout(() => document.getElementById(foco || 'pnTexto').focus(), 0);
@@ -2659,6 +2768,34 @@ function abrirDentro(idNota) {
   selectorDentro(document.getElementById('popDentroCuerpo'), (ms) => { enviar('nota-editar', { id: idNota, recordatorio: ms }); cerrarDentro(); }, 'Avisarme');
 }
 function cerrarDentro() { document.getElementById('popDentroFondo').style.display = 'none'; document.getElementById('popDentro').style.display = 'none'; }
+// 2.19.8: la nota abierta puede cambiar en otro sitio (otro PC): si aquí no hay nada a medias, se ve
+// lo nuevo; si la han borrado, se avisa y lo que escribas crea una nota nueva.
+let popVisto = null, popEnvio = 0;
+function datosDe(n) {
+  return { texto: n.texto || '', archivo: n.archivo || null, adjuntos: n.adjuntos || [], urgencia: n.urgencia || '', seccion: n.seccion || null, color: n.color || null, recordatorio: n.recordatorio || null, vence: n.vence || null };
+}
+function revisarNotaAbierta() {
+  if (!popId || document.getElementById('popNota').style.display !== 'flex') return;
+  const lista = enCaja ? currentState.cajaNotas : currentState.notas;
+  if (!Array.isArray(lista)) return;
+  const n = lista.find(x => x.id === popId);
+  if (!n) {
+    if (popVisto === null || Date.now() - popEnvio < 1500) return;   // recién creada: aún no ha llegado
+    const v = JSON.parse(popVisto);
+    borrador = { x: v.x, y: v.y }; popId = null; popVisto = null;
+    popGuardado = JSON.stringify(datosPop());
+    document.getElementById('pnBorrar').style.display = 'none';
+    pintarGuardado('Se ha borrado en otro sitio');
+    return;
+  }
+  const visto = JSON.stringify({ ...datosDe(n), x: n.x, y: n.y });
+  if (visto === popVisto) return;
+  const antes = popVisto && JSON.stringify(datosDe(JSON.parse(popVisto))), propio = Date.now() - popEnvio < 1500;
+  popVisto = visto;
+  if (!antes || propio || antes === JSON.stringify(datosDe(n)) || JSON.stringify(datosPop()) !== popGuardado) return;
+  abrirPopNota(popId, null, true);
+  pintarGuardado('Actualizada: ha cambiado en otro sitio');
+}
 // 2.19.6: la nota se guarda sola mientras escribes (y al cerrar); ya no hay botón Guardar.
 let popGuardado = '', popBorrando = false;
 function datosPop() {
@@ -2677,17 +2814,22 @@ function autoGuardarPop() {
   if (borrador) {   // nueva: se crea en su sitio con un id ya suyo, y desde ahí se va editando
     const id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     enviar('nota-crear', { ...d, id, texto: d.texto === '[ ]' ? '' : d.texto, archivo: d.archivo || undefined, x: borrador.x, y: borrador.y });
-    popId = id; borrador = null;
+    popId = id; borrador = null; popVisto = null;
     document.getElementById('pnTituloPop').textContent = 'Nota';
     document.getElementById('pnBorrar').style.display = '';
-  } else if (popId) enviar('nota-editar', { id: popId, ...d, auto: true });
-  else return;
+  } else if (popId) {   // 2.19.8: solo lo que has cambiado aquí (lo demás puede haber cambiado fuera)
+    const g = JSON.parse(popGuardado || '{}'), cambios = {};
+    Object.keys(d).forEach(k => { if (JSON.stringify(d[k]) !== JSON.stringify(g[k])) cambios[k] = d[k]; });
+    enviar('nota-editar', { id: popId, ...cambios, auto: true });
+  } else return;
+  popEnvio = Date.now();
   popGuardado = firma; pintarGuardado('Guardada');
 }
 setInterval(autoGuardarPop, 700);
 function cerrarPopNota() {
   const abierta = document.getElementById('popNota').style.display === 'flex';
   if (abierta && !popBorrando) {
+    if (parVacio && quitarParVacio()) vivoSync();
     autoGuardarPop();
     // La has dejado vacía: fuera (como antes al guardarla vacía).
     const d = datosPop();
@@ -2768,15 +2910,16 @@ document.addEventListener('keydown', (e) => {
 // ── Atajos de las notas ───────────────────────────────────────────────────────
 // Ctrl+C / X / V / D / A, Supr, Enter, Esc y flechas, como en cualquier pizarra.
 let portapapelesNotas = null;   // { texto, notas } lo último copiado aquí (con sus propiedades)
-const sinId = (n) => ({ archivo: n.archivo || undefined, texto: n.texto, urgencia: n.urgencia || '', seccion: n.seccion || null, color: n.color || null, recordatorio: n.recordatorio || null, vence: n.vence || null, fijada: !!n.fijada, x: n.x, y: n.y });
-function copiarElegidas() {
+const sinId = (n) => ({ archivo: n.archivo || undefined, adjuntos: n.adjuntos || [], texto: n.texto, urgencia: n.urgencia || '', seccion: n.seccion || null, color: n.color || null, recordatorio: n.recordatorio || null, vence: n.vence || null, fijada: !!n.fijada, x: n.x, y: n.y });
+function copiarElegidas(cortar) {
   const ns = elegidas(); if (!ns.length) return false;
   const texto = ns.map(n => n.texto).join('\n\n');
-  portapapelesNotas = { texto, notas: ns.map(sinId) };
-  try { require('electron').clipboard.writeText(texto); } catch {}
+  portapapelesNotas = { texto, notas: ns.map(n => cortar ? { ...sinId(n), hecha: !!n.hecha } : sinId(n)) };   // cortada: sigue hecha si lo estaba
+  try { require('electron').clipboard.writeText(texto); } catch { return false; }
   return true;
 }
 function pegar() {
+  if (cajaCerrada()) return;
   let texto = ''; try { texto = require('electron').clipboard.readText().replace(/\r/g, ''); } catch {}
   const r = mapa.getBoundingClientRect();
   const sitio = ratonMapa || aMapa(r.left + r.width / 2, r.top + r.height / 2);
@@ -2792,7 +2935,14 @@ function pegar() {
   }
   if (portapapelesNotas && texto === portapapelesNotas.texto && portapapelesNotas.notas.length) {
     // Lo copiado aquí: mismas propiedades, colocadas donde está el ratón y en el mismo orden.
-    const ns = portapapelesNotas.notas, x0 = Math.min(...ns.map(n => n.x)), y0 = Math.min(...ns.map(n => n.y));
+    let ns = portapapelesNotas.notas;
+    if (enCaja) {   // en la caja no hay archivos: esas notas no se pegan (se quedarían sin ellos)
+      const conArchivo = ns.filter(n => n.archivo || n.adjuntos.length).length;
+      ns = ns.filter(n => !n.archivo && !n.adjuntos.length);
+      if (conArchivo) avisar((conArchivo === 1 ? '1 nota con archivos no se ha pegado' : conArchivo + ' notas con archivos no se han pegado') + ': en la caja no irían cifrados');
+      if (!ns.length) return;
+    }
+    const x0 = Math.min(...ns.map(n => n.x)), y0 = Math.min(...ns.map(n => n.y));
     enviar('notas-pegar', { lista: ns.map(n => ({ ...n, x: sitio.x + n.x - x0, y: sitio.y + n.y - y0 })) });
   } else if (texto.trim()) {
     enviar('nota-crear', { texto: texto.trim().slice(0, 100000), seccion: filtroSeccion || null, x: sitio.x - 20, y: sitio.y - 16 });
@@ -2803,7 +2953,7 @@ function atajosNotas(e) {
   const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   const ns = elegidas();
   if (ctrl && k === 'c') { if (copiarElegidas()) { e.preventDefault(); return true; } return false; }
-  if (ctrl && k === 'x') { if (copiarElegidas()) { e.preventDefault(); enviar('notas-borrar', { ids: ns.map(n => n.id) }); seleccion.clear(); return true; } return false; }
+  if (ctrl && k === 'x') { if (copiarElegidas(true)) { e.preventDefault(); enviar('notas-borrar', { ids: ns.map(n => n.id) }); seleccion.clear(); return true; } return false; }
   if (ctrl && k === 'v') { e.preventDefault(); pegar(); return true; }
   if (ctrl && k === 'd') { if (!ns.length) return false; e.preventDefault(); enviar('notas-pegar', { lista: ns.map(n => ({ ...sinId(n), x: n.x + 28, y: n.y + 28 })) }); return true; }
   if (!ctrl && !e.altKey && k === 'n') { e.preventDefault(); notaEnCentro(); return true; }
@@ -2959,6 +3109,7 @@ function mostrarVista() {
   cerrarPopNota(); cerrarVisor(); RadialMenu.close && RadialMenu.close();
   document.getElementById('vistaMapa').style.display = v === 'caja-cerrada' ? 'none' : 'flex';
   document.getElementById('vistaCaja').hidden = v !== 'caja-cerrada';
+  document.getElementById('btnNueva').style.display = v === 'caja-cerrada' ? 'none' : '';
   if (v === 'caja-cerrada') { caja('estado').then(pintarCaja); return; }
   seleccion.clear(); filtroSeccion = ''; busqueda = '';
   pintar(true);

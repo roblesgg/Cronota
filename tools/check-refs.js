@@ -15,16 +15,16 @@ function soloJs(file, src) {
     .map(m => m[1]).join('\n;\n');
 }
 
+// Todo en una pasada, de izquierda a derecha: por separado, una comilla invertida dentro de una
+// cadena de PowerShell se tomaba por el principio de una plantilla y se perdían 300 líneas de main.js.
 function stripNoise(src) {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:])\/\/[^\n]*/g, '$1')
-    .replace(/`(?:\\[\s\S]|[^`\\])*`/g, '``')
-    .replace(/'(?:\\[\s\S]|[^'\\\n])*'/g, "''")
-    .replace(/"(?:\\[\s\S]|[^"\\\n])*"/g, '""');
+  return src.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/[^\n]*|`(?:\\[\s\S]|[^`\\])*`|'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"/gm, (m, antes) => {
+    if (m[0] === '`' || m[0] === "'" || m[0] === '"') return m[0] + m[0];
+    return m.startsWith('/*') ? ' ' : antes || '';
+  });
 }
 
-const GLOBALS = new Set(['require', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
+const GLOBALS = new Set(['require', 'BigInt', 'Uint16Array', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
   'setImmediate', 'parseInt', 'parseFloat', 'isNaN', 'String', 'Number', 'Boolean', 'Array',
   'Object', 'Symbol', 'Promise', 'Error', 'Date', 'Math', 'JSON', 'console', 'process', 'fetch',
   'encodeURIComponent', 'decodeURIComponent', 'queueMicrotask', 'structuredClone',
@@ -91,7 +91,7 @@ for (const file of process.argv.slice(2)) {
   for (const m of code.matchAll(/^\s*(?:async\s+|static\s+)*([A-Za-z_$][\w$]*)\s*\([^()]*\)\s*\{/gm)) declared.add(m[1]);
 
   const missing = new Set();
-  for (const m of code.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/gm)) {
+  for (const m of code.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\((?![?\\])/gm)) {
     const name = m[2];
     if (KEYWORDS.test(name) || declared.has(name)) continue;
     missing.add(name);
