@@ -638,7 +638,7 @@ function buildRow(t, state) {
         <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1l4 4-4 4"/></svg>
       </div>
       <div class="task-dot" role="button" tabindex="0" aria-label="Cambiar color" style="background:${t.color};cursor:pointer" title="Cambiar color" onclick="event.stopPropagation();openColorPopup('${t.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();openColorPopup('${t.id}')}"></div>
-      <div class="task-meta-line"><span class="task-name">${t.name}</span>${badgeHtml(t)}</div>
+      <div class="task-meta-line"><span class="task-name">${escHtml(t.name)}</span>${badgeHtml(t)}</div>
       <span class="task-time">${fmt(t.todaySecs)}</span>
       <div class="task-pill-actions">
         <button class="icon-btn" title="Cambiar el nombre" onclick="event.stopPropagation();openTaskEdit('${t.id}')">
@@ -701,7 +701,7 @@ function buildSubtasks(t, state) {
     const fila = document.createElement('div');
     fila.className = 'sub-row' + (activa ? ' active' : '');
     fila.innerHTML = `
-      <span class="sub-name">${sub.name}</span>
+      <span class="sub-name">${escHtml(sub.name)}</span>
       <span class="sub-time">${fmt(sub.todaySecs)}</span>
       <button class="icon-btn" title="Cambiar el nombre">${SVG_PENCIL}</button>
       <button class="icon-btn" title="Eliminar subtarea">${SVG_SUB_DEL}</button>

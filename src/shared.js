@@ -14,6 +14,10 @@ const COLORS = [
   '#d6a36a', '#c2925e', '#94a3b8', '#64748b', '#8d6e63', '#a16207', '#475569', '#334155', '#78716c', '#57534e', '#0f766e', '#1e40af',  // neutros
 ];
 
+// 2.19.7: todo texto que venga de fuera (nombres, notas, títulos de reuniones de Outlook…) pasa por
+// aquí antes de ir a un innerHTML, para que se vea tal cual se escribió (también con < > &).
+const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 // Modo "embed": la página va dentro de un iframe del dock (barra flotante), no como
 // ventana propia. Se oculta el chrome de ventana (X, minimizar, asa de arrastre) porque
 // esos controles no tienen sentido embebidos. La navegación (Calendario, Ajustes...) se
@@ -678,7 +682,7 @@ window.addEventListener('keydown', (e) => {
   let ipc = null;
   try { ipc = require('electron').ipcRenderer; } catch { return; }
   document.addEventListener('keydown', (e) => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (window.deshacerPropio || !(e.ctrlKey || e.metaKey) || e.altKey) return;
     const t = e.target, tag = (t && t.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
     const k = (e.key || '').toLowerCase();

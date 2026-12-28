@@ -400,6 +400,14 @@ WHATS_NEW['2.19.6'] = { title: 'Novedades de Cronota 2.19.6', steps: [
   { icon:'spark', title:'Más detalles en el calendario',
     text:'Al pasar el ratón por la tarea en marcha ves el tiempo contando, y las tarjetas cortas enseñan más nombre. Además, al meter una tarea en una sección con paleta, toma un color de esa paleta.' },
 ] };
+WHATS_NEW['2.19.7'] = { title: 'Novedades de Cronota 2.19.7', steps: [
+  { icon:'spark', title:'Tus horas, más seguras',
+    text:'Al enlazar otro PC con tu nube, se juntan las horas y notas de los dos. Si el archivo de datos está ocupado al abrir, Cronota te avisa y no toca nada. Y hemos reforzado la seguridad: actualiza cuanto antes.' },
+  { icon:'calendar', title:'Reuniones y esperas que cuentan bien',
+    text:'Añadir una reunión que ya ha empezado respeta lo que tengas apuntado para después. Con dos reuniones seguidas, tu tarea vuelve al acabar la última, y el rato con el PC suspendido ya no suma.' },
+  { icon:'folder', title:'Notas largas y Ctrl+Z',
+    text:'Las notas largas ya no se cortan, y Ctrl+Z en Notas deshace los cambios de uno en uno.' },
+] };
 const TRASH_RETENTION_DAYS = 30;   // cuánto tiempo se puede restaurar una tarea desde la papelera
 const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
@@ -547,6 +555,9 @@ let settings = {
   silenciarEnLlamada: true,   // 2.12: sin avisos mientras alguna app use el micrófono (una llamada)
   nube: '',              // 2.14: 'onedrive' | 'gdrive' | '' (sin sincronizar). Ver nube.js
   nubeVersion: 0,        // marca del último archivo de la nube que este PC conoce
+  nubeVisto: {},         // 2.19.7: lo último que se ha visto de cada PC (ver nube.js)
+  nubeAntes: {},         // 2.19.7: { 'servicio|carpeta': { version, visto } } por si vuelves a una de antes
+  nubeUltima: 0,         // 2.19.7: el último archivo que se conocía antes de cambiar de nube
   nubePendiente: false,  // hay cambios de aquí sin subir todavía
   ultimoLatido: 0,       // 2.13: última vez que la app estaba viva (ver repararCierreDeGolpe)
 };
@@ -555,9 +566,30 @@ function nextAutoColor() {
   return TASK_COLORS[state.tasks.length % TASK_COLORS.length];
 }
 
+// 2.19.7: lee un fichero de datos. null = no existe. Si está ocupado (antivirus, copia de seguridad) lo
+// reintenta unos 3 s; si aun así no se deja, no se arranca: antes se abría vacía y, al guardar, pisaba
+// el bueno.
+class DatosBloqueados extends Error {}
+function leerDatos(ruta) {
+  for (let i = 0; ; i++) {
+    try { return fs.readFileSync(ruta, 'utf8'); }
+    catch (e) {
+      if (e && e.code === 'ENOENT') return null;
+      if (i >= 15) throw new DatosBloqueados((e && e.code) || 'error');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
+}
 function loadData() {
+  let crudo, crudoAjustes;
+  try { crudo = leerDatos(DATA_FILE); crudoAjustes = leerDatos(SETTINGS_FILE); }
+  catch (e) {
+    dialog.showErrorBox('Cronota no puede leer tus datos', 'Otro programa tiene ocupado el archivo (' + e.message + '). No se ha tocado nada: tus horas siguen ahí.\n\nEspera un momento y vuelve a abrir Cronota.');
+    app.exit(1);
+    return false;
+  }
   try {
-    if (fs.existsSync(DATA_FILE)) state = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    if (crudo != null) state = JSON.parse(crudo);
   } catch {
     // Fichero corrupto (p. ej. un apagado a mitad de escritura con el guardado de antes).
     // Antes se seguía con el estado vacío y el siguiente guardado machacaba TODO el
@@ -590,7 +622,7 @@ function loadData() {
     t.memo = String(t.memo).trim().slice(0, 200);
   });
   try {
-    if (fs.existsSync(SETTINGS_FILE)) settings = { ...settings, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
+    if (crudoAjustes != null) settings = { ...settings, ...JSON.parse(crudoAjustes) };
   } catch {
     // 2.13: roto (un apagado a mitad de guardar): se aparta y se prueba con el .tmp, como las tareas.
     try { fs.copyFileSync(SETTINGS_FILE, `${SETTINGS_FILE}.corrupt-${Date.now()}`); } catch {}
@@ -619,7 +651,8 @@ function saveDataRaw() {
   try {
     fs.writeFileSync(tmp, json);
     fs.renameSync(tmp, DATA_FILE);
-  } catch {
+  } catch (e) {
+    if (e && e.code === 'ENOSPC') return;   // 2.19.7: disco lleno: escribir encima vaciaría el bueno
     // El antivirus o el indexador a veces bloquean el renombrado (EPERM/EBUSY): mejor
     // guardar directamente que no guardar.
     try { fs.writeFileSync(DATA_FILE, json); } catch {}
@@ -656,7 +689,7 @@ function saveSettings() {
   const json = JSON.stringify(settings, null, 2);
   const tmp = SETTINGS_FILE + '.tmp';
   try { fs.writeFileSync(tmp, json); fs.renameSync(tmp, SETTINGS_FILE); }
-  catch { try { fs.writeFileSync(SETTINGS_FILE, json); } catch {} }
+  catch (e) { if (e && e.code === 'ENOSPC') return; try { fs.writeFileSync(SETTINGS_FILE, json); } catch {} }
 }
 
 // 2.13: el arranque con Windows lo pone la Store (tarea de inicio del paquete) y se cambia en
@@ -782,6 +815,8 @@ function startTask(taskId, backMinutes, subId, note) {
   pauseActive();
   const task = state.tasks.find(t => t.id === taskId);
   if (!task) return;
+  // 2.19.7: empezar otra cosa a mano quita la que esperaba (si no, luego la cortaba); empezar la del bloque al que espera, no.
+  if (state.colaTarea && state.colaTarea.bloque.taskId !== taskId) state.colaTarea = null;
   const sub = subId ? (task.subtasks || []).find(x => x.id === subId) : null;
   state.activeTaskId = taskId;
   state.activeSubId = sub ? sub.id : null;
@@ -847,7 +882,7 @@ function switchTask(taskId, backMinutes, subId, note) {
     const b = bloqueAhora(taskId, subId);
     if (b) { ponerCola(taskId, subId, note, b); return; }
   }
-  if (c) state.colaTarea = null;
+  if (c && c.bloque.taskId !== taskId) state.colaTarea = null;
   startTask(taskId, backMinutes, subId, note);
 }
 
@@ -882,23 +917,36 @@ function empezarColaYa() {
   state.colaTarea = null;
   startTask(c.taskId, 0, c.subId, c.note);
 }
+// 2.19.7: ¿ha estado el equipo dormido (o la app cerrada) desde la última vuelta? Si la hora de empezar
+// pasó entonces, no se empieza con hora atrasada: eran horas que nadie había trabajado.
+const TARDE = 5 * 60000;
+const vueltas = {};
+function haDormido(quien) { const a = vueltas[quien] || 0; vueltas[quien] = Date.now(); return Date.now() - a > 120000; }
+function noEmpezada(taskId, en) {
+  const t = state.tasks.find(x => x.id === taskId);
+  const hora = new Date(en).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  if (t) try { avisoSimple('«' + t.name + '» no ha empezado', 'Tocaba a las ' + hora + ' y el equipo estaba dormido o Cronota cerrada. Dale al play si estás con ella.', { duracion: 30000 }); } catch {}
+}
 function vigilarCola() {
+  const dormido = haDormido('cola');
   const c = state.colaTarea;
   if (!c) return;
   const task = state.tasks.find(t => t.id === c.taskId && !t.deleted);
   if (!task || Date.now() - c.hasta > 12 * 3600000) { cancelarCola(); return; }
   // Si el bloque se ha alargado o acortado, manda su fin de ahora (si se ha borrado, ya).
   const bt = state.tasks.find(t => t.id === c.bloque.taskId && !t.deleted);
-  const be = bt && (bt.entries || []).find(e => e && e.start === c.bloque.start && e.end != null);
+  const be = bt && (bt.entries || []).find(e => e && e.start === c.bloque.start);
+  if (be && be.end == null) return;   // 2.19.7: ese bloque está en marcha: se espera a que lo pares
   if (be && be.end !== c.hasta) { c.hasta = be.end; saveData(); broadcastState(); }
   if (be && Date.now() < c.hasta) return;
+  if (dormido && Date.now() - c.hasta > TARDE) { state.colaTarea = null; saveData(); broadcastState(); noEmpezada(c.taskId, c.hasta); return; }
   // Justo detrás hay otro apuntado: espera también a ese.
   const otro = bloqueAhora(c.taskId, c.subId);
   if (otro) { c.bloque = { taskId: otro.task.id, start: otro.entry.start }; c.hasta = otro.entry.end; saveData(); broadcastState(); return; }
   state.colaTarea = null;
   fotoAntesDe('empezar-en-cola');
   const atras = be ? Math.max(0, (Date.now() - c.hasta) / 60000) : 0;   // empieza a la hora en que acabó el bloque
-  startTask(c.taskId, atras > 0.05 ? atras : 0, c.subId, c.note);
+  startTask(c.taskId, atras > 0.05 && atras * 60000 <= TARDE ? atras : 0, c.subId, c.note);
 }
 
 // ── Subtareas ────────────────────────────────────────────────────────────────
@@ -960,6 +1008,8 @@ function resumeEntry(taskId, entryIndex) {
   if (!task || !task.entries[entryIndex]) return;
   const entry = task.entries[entryIndex];
   if (entry.end == null) return;   // ya está en curso
+  const cola = state.colaTarea;   // 2.19.7: seguir otra cosa quita la que esperaba; seguir el bloque al que espera, no
+  if (cola && !(cola.bloque.taskId === taskId && cola.bloque.start === entry.start)) state.colaTarea = null;
   pauseActive();
   entry.end = null;
   // El resto de la app (el propio pauseActive, la nota rápida del panel principal...)
@@ -994,6 +1044,7 @@ function cancelarEspera() {
   saveData(); broadcastState();
 }
 function vigilarEspera() {
+  const dormido = haDormido('espera');
   const w = state.esperaEntrada;
   if (!w) return;
   const task = state.tasks.find(t => t.id === w.taskId && !t.deleted);
@@ -1001,6 +1052,7 @@ function vigilarEspera() {
   // El bloque se ha borrado o movido, o la app estuvo cerrada más de 12 h: se olvida la espera.
   if (idx < 0 || Date.now() - w.start > 12 * 3600000) { cancelarEspera(); return; }
   if (Date.now() < w.start) return;
+  if (dormido && Date.now() - w.start > TARDE) { cancelarEspera(); noEmpezada(w.taskId, w.start); return; }   // 2.19.7
   state.esperaEntrada = null;
   fotoAntesDe('empezar-en-espera');
   // Lo que corría se corta a la hora del bloque (no a la de ahora), para que no se pisen.
@@ -1230,7 +1282,7 @@ function todasLasPaletas() {
   const r = { ...GROUP_PALETTES };
   const p = settings.paletasPropias && typeof settings.paletasPropias === 'object' ? settings.paletasPropias : {};
   Object.entries(p).forEach(([k, v]) => {
-    if (v && typeof v.name === 'string' && Array.isArray(v.colors) && v.colors.length) r[k] = { name: v.name, colors: v.colors.slice(0, 12), propia: true };
+    if (v && typeof v.name === 'string' && Array.isArray(v.colors) && v.colors.some(esColorHex)) r[k] = { name: v.name, colors: v.colors.filter(esColorHex).slice(0, 12), propia: true };
   });
   return r;
 }
@@ -1429,7 +1481,7 @@ function anadirReunion(p) {
   const futura = startMs > ahora;
   const enCurso = !futura && (endMs == null || endMs > ahora);
   if (futura && !(endMs > startMs)) return;
-  const { paroLaActiva } = recortarSolapes(state.tasks, startMs, enCurso ? null : endMs, ahora);
+  const { paroLaActiva } = recortarSolapes(state.tasks, startMs, endMs == null ? ahora : endMs, ahora);
   if (paroLaActiva) { state.activeTaskId = null; state.activeSubId = null; }
   const entry = { start: startMs, end: enCurso ? null : endMs, nameAtTime: task.name, outlookId: String(p.reunionId).slice(0, 300) };
   const n = (p.note || '').trim().slice(0, 500);
@@ -1559,6 +1611,7 @@ function checkLeaveTime() {
     // si el equipo estuvo suspendido, apuntar la hora de encenderlo seria contar horas
     // que nadie ha trabajado.
     last.end = Math.max(last.start, corte);
+    if (state.colaTarea && state.colaTarea.bloque.taskId === task.id) state.colaTarea = null;   // 2.19.7: te has ido: la que esperaba no arranca
     state.activeTaskId = null;
     state.activeSubId = null;
     saveData(); broadcastState(); updateTrayTitle(); resetReminderTimer();
@@ -2855,7 +2908,7 @@ function pizarrasNotas() { if (!Array.isArray(state.pizarrasNotas)) state.pizarr
 const pizarraValida = (id) => (id && pizarrasNotas().some(p => p.id === id) ? id : null);
 function limpiarNota(n, base) {
   const r = { ...(base || {}) };
-  if (n.texto !== undefined) r.texto = String(n.texto || '').slice(0, 4000);
+  if (n.texto !== undefined) r.texto = String(n.texto || '').slice(0, 100000);   // 2.19.7: antes 4.000, y lo demás se perdía sin avisar
   if (n.urgencia !== undefined) r.urgencia = URGENCIAS_NOTAS.includes(n.urgencia) ? n.urgencia : '';
   if (n.x !== undefined) r.x = numMapa(n.x);
   if (n.y !== undefined) r.y = numMapa(n.y);
@@ -2885,7 +2938,7 @@ function archivoLimpio(a) {
     nombre: String(a.nombre || a.fichero).slice(0, 200),
     tamano: Number(a.tamano) || 0,
     ext: String(a.ext || '').toLowerCase().slice(0, 12),
-    miniatura: /^data:image\/(png|jpeg);base64,/.test(String(a.miniatura || '')) && String(a.miniatura).length < 400000 ? a.miniatura : null,
+    miniatura: /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]*$/.test(String(a.miniatura || '')) && String(a.miniatura).length < 400000 ? a.miniatura : null,
     icono: !!a.icono,
   };
 }
@@ -3423,13 +3476,12 @@ function accionCaja(type, payload, event) {
     return;
   }
   if (!ACCIONES_NOTA.has(type)) return;
-  const ahora = Date.now();
-  if (!(type === ultimaFotoCaja.type && ahora - ultimaFotoCaja.t < 700)) {
+  ultimaFotoCaja = mismoPaso(ultimaFotoCaja, type, notaAuto(type, payload));
+  if (!ultimaFotoCaja.igual) {
     pilaCaja.push(JSON.stringify(cajaNotasMem));
     if (pilaCaja.length > 60) pilaCaja.shift();
     pilaCajaRehacer.length = 0;
   }
-  ultimaFotoCaja = { type, t: ahora };
   usandoCaja = true;
   try { accionNota(type, payload); } finally { usandoCaja = false; }
 }
@@ -3800,10 +3852,18 @@ const ACCIONES_DESHACIBLES = new Set([
 ]);
 const pilaDeshacer = [], pilaRehacer = [];
 let ultimaFoto = { type: null, t: 0 };
-function fotoAntesDe(type) {
-  const ahora = Date.now();
-  if (type === ultimaFoto.type && ahora - ultimaFoto.t < 700) { ultimaFoto.t = ahora; return; }
-  ultimaFoto = { type, t: ahora };
+// 2.19.7: las notas se guardan solas cada poco: lo que se escribe seguido en la misma se deshace en
+// tramos de un minuto (si no, enseguida gastaba los 60 pasos). Solo el guardado solo (auto): marcarla
+// hecha, cambiarle el color… van siempre aparte.
+function mismoPaso(ultima, type, nota) {
+  const ahora = Date.now(), clave = nota ? type + ':' + nota : type;
+  const igual = clave === ultima.type && ahora - ultima.t < (nota ? 30000 : 700) && (!nota || ahora - ultima.desde < 60000);
+  return { type: clave, t: ahora, desde: igual ? ultima.desde : ahora, igual };
+}
+const notaAuto = (type, p) => (type === 'nota-editar' && p && p.auto ? p.id : undefined);
+function fotoAntesDe(type, nota) {
+  ultimaFoto = mismoPaso(ultimaFoto, type, nota);
+  if (ultimaFoto.igual) return;
   pilaDeshacer.push(JSON.stringify(state));
   if (pilaDeshacer.length > 60) pilaDeshacer.shift();
   pilaRehacer.length = 0;
@@ -3822,7 +3882,7 @@ function deshacer(rehacer) {
 
 ipcMain.on('action', (event, { type, payload }) => {
   if (payload && payload.caja) { accionCaja(type, payload, event); return; }   // 2.16: la pizarra de la caja fuerte
-  if (ACCIONES_DESHACIBLES.has(type)) fotoAntesDe(type);
+  if (ACCIONES_DESHACIBLES.has(type)) fotoAntesDe(type, notaAuto(type, payload));
   switch (type) {
     case 'undo':
     case 'redo': {
@@ -4790,6 +4850,7 @@ function cerrarYActualizar() {
 // tanto pones otra en marcha, ya no se reanuda nada.
 let reanudarTrasReunion = null;   // { taskId, subId, en }
 function vigilarReunionesPlaneadas() {
+  const dormido = haDormido('reuniones');
   const ahora = Date.now();
   const activa = getActiveTask();
   const enMarcha = entradaEnCurso(activa);
@@ -4807,9 +4868,22 @@ function vigilarReunionesPlaneadas() {
     }
   }
   if (reanudarTrasReunion && Date.now() >= reanudarTrasReunion.en) {
-    const r = reanudarTrasReunion; reanudarTrasReunion = null;
+    const r = reanudarTrasReunion;
+    // 2.19.7: si la reunión se alargó o hay otra pegada (o encima), se espera a que acabe la última.
+    for (let sigue = true; sigue;) {
+      sigue = false;
+      state.tasks.forEach(t => { if (!t.deleted) t.entries.forEach(e => {
+        if (e.outlookId && e.end != null && e.start <= r.en + 60000 && e.end > r.en) { r.en = e.end; sigue = true; }
+      }); });
+    }
+    if (Date.now() < r.en) return;
+    reanudarTrasReunion = null;
+    if (state.colaTarea && state.colaTarea.hasta <= r.en + 60000) return;   // al acabar la reunión va la que está en cola
+    if (dormido && Date.now() - r.en > TARDE) { if (!state.activeTaskId) noEmpezada(r.taskId, r.en); return; }   // el equipo estaba dormido
     if (!state.activeTaskId && state.tasks.some(t => t.id === r.taskId && !t.deleted)) {
+      const cola = state.colaTarea;   // la que espera su turno sigue esperando: esto no lo has pulsado tú
       startTask(r.taskId, Math.max(0, (Date.now() - r.en) / 60000), r.subId);
+      if (cola) { state.colaTarea = cola; saveData(); broadcastState(); }
     }
   }
 }
@@ -4957,20 +5031,37 @@ function inicioWindows(accion) {
 }
 ipcMain.handle('inicio-windows', (_e, accion) => inicioWindows(accion === 'on' || accion === 'off' ? accion : 'ver'));
 ipcMain.handle('nube-estado', () => (nubeSync ? nubeSync.estado() : null));
+// 2.19.7: volver a una nube y carpeta de antes no es empezar de cero: se sigue desde lo último que se vio.
+const claveNube = () => settings.nube + '|' + nube.carpetaRelativa(settings.nubeCarpeta);
+function guardarNubeAntes() {
+  if (!settings.nube || !settings.nubeVersion) return;
+  settings.nubeAntes = { ...(settings.nubeAntes || {}), [claveNube()]: { version: settings.nubeVersion, visto: settings.nubeVisto || {} } };
+}
+function retomarNube() {
+  const antes = (settings.nubeAntes || {})[claveNube()];
+  settings.nubeUltima = Number(settings.nubeVersion) || settings.nubeUltima || 0;   // la 2.19.6 la dejaba puesta al desenlazar
+  settings.nubeVersion = antes ? antes.version : 0;
+  settings.nubeVisto = antes ? antes.visto || {} : {};
+}
+// ¿Hay algo tuyo en este PC que no se pueda perder al enlazarlo? (las secciones de Notas de fábrica no cuentan)
+const hayAlgoAqui = () => state.tasks.some(t => !t.deleted || (t.entries || []).length) || (state.groups || []).length > 0 || notas().length > 0 || pizarrasNotas().length > 0 || !!(state.cajaFuerte && state.cajaFuerte.datos);
 ipcMain.on('nube', (_e, p) => {
   if (!nubeSync) return;
   const accion = p && p.accion;
   if (accion === 'elegir') {
     const servicio = nube.SERVICIOS[p.servicio] ? p.servicio : '';
+    nubeSync.parar();   // 2.19.7: lo que quedara por subir, a la de antes
+    guardarNubeAntes();
     settings.nube = servicio;
-    settings.nubeVersion = 0;
+    retomarNube();
     // Si aquí ya hay tareas, se tratan como cambios por subir: si en la nube ya hubiera datos de
-    // otro PC, no se pisan: se apartan como conflicto y se avisa (ver nube.js).
-    settings.nubePendiente = !!(servicio && state.tasks.some(t => !t.deleted));
+    // otro PC, no se pisan: se juntan las de los dos (ver unir en nube.js).
+    settings.nubePendiente = !!(servicio && hayAlgoAqui());
     saveSettings();
     nubeSync.arrancar();
   } else if (accion === 'quitar') {
     nubeSync.parar();
+    guardarNubeAntes();
     settings.nube = ''; settings.nubePendiente = false; saveSettings();
     nubeSync.arrancar();
   } else if (accion === 'carpeta') {
@@ -4995,10 +5086,11 @@ ipcMain.on('nube', (_e, p) => {
       const nueva = rel === '' ? '.' : rel;
       if (nube.carpetaRelativa(settings.nubeCarpeta) === nueva) return;
       nubeSync.parar();
+      guardarNubeAntes();
       settings.nubeCarpeta = nueva;
       // Como al elegir el servicio: si en la carpeta nueva ya hay datos de otro PC, no se pisan.
-      settings.nubeVersion = 0;
-      settings.nubePendiente = state.tasks.some(t => !t.deleted);
+      retomarNube();
+      settings.nubePendiente = hayAlgoAqui();
       saveSettings();
       nubeSync.arrancar();
       avisarNube();
@@ -5043,7 +5135,7 @@ app.whenReady().then(() => {
   // El vigilante de capturas arranca solo cuando alguna ventana se excluye (ver fuente-dxgi).
   DATA_FILE = path.join(app.getPath('userData'), 'imputa-tasks.json');
   SETTINGS_FILE = path.join(app.getPath('userData'), 'imputa-settings.json');
-  loadData();
+  if (loadData() === false) return;   // 2.19.7: datos ocupados
   // En modo pruebas las copias van a su carpeta temporal, no a tus Documentos.
   try { copias.configurar({ documentos: MODO_PRUEBAS ? path.join(app.getPath('userData'), 'Documentos') : app.getPath('documents') }); } catch {}
   pruneWeekOverrides();
@@ -5151,7 +5243,7 @@ app.on('window-all-closed', e => e.preventDefault());
 function alTerminarSesion() {
   if (saliendo) return;
   saliendo = true;
-  try { pauseActive(); saveData(); settings.ultimoLatido = Date.now(); saveSettings(); if (nubeSync) nubeSync.alSalir(); } catch {}
+  try { pauseActive(); saveData(); settings.ultimoLatido = Date.now(); saveSettings(); if (nubeSync) { nubeSync.alSalir(); saveSettings(); } } catch {}   // 2.19.7: que quede apuntado que ya se subió
 }
 app.on('browser-window-created', (_e, w) => { try { w.on('session-end', alTerminarSesion); } catch {} });
 
@@ -5168,6 +5260,7 @@ function alDespertar() {
   if (!ultima || ultima.end != null || ultima.start >= desde) return;
   fotoAntesDe('suspender');
   ultima.end = desde;
+  if (state.colaTarea && state.colaTarea.bloque.taskId === task.id) state.colaTarea = null;   // 2.19.7
   state.activeTaskId = null; state.activeSubId = null;
   saveData(); broadcastState(); resetReminderTimer();
   const hora = new Date(desde).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
@@ -5205,7 +5298,7 @@ app.on('before-quit', () => {
   // 2.14.3: al cerrar para actualizar, la tarea en marcha no se para (ver cerrarYActualizar).
   if (!settings.cerradoParaActualizar) pauseActive();
   saveData(); saveSettings();
-  if (nubeSync) nubeSync.alSalir();   // 2.14: que no quede nada sin subir a la nube
+  if (nubeSync) { nubeSync.alSalir(); saveSettings(); }   // 2.14: que no quede nada sin subir a la nube
   // La bandeja se va con la app: si se queda, el instalador que se lanza al salir
   // (autoInstallOnAppQuit) puede seguir viendo el proceso vivo y pedir que la cierres.
   try { if (tray) { tray.destroy(); tray = null; } } catch {}

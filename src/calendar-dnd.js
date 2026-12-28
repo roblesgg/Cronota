@@ -267,7 +267,7 @@
             ghost.className = 'task-block move-ghost';
             ['--c', '--blk', '--blk-txt'].forEach((v) => ghost.style.setProperty(v, block.style.getPropertyValue(v)));
             ghost.innerHTML = block.querySelector('.tb-name')
-              ? `<div class="tb-name">${block.querySelector('.tb-name').textContent}</div>`
+              ? `<div class="tb-name">${escHtml(block.querySelector('.tb-name').textContent)}</div>`
               : '';
             label = document.createElement('div');
             label.className = 'drag-time-label';

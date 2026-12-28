@@ -1214,7 +1214,7 @@ function renderTotalsInto(listId, totals, vacio) {
     item._nombre = task.name; item.dataset.clave = listId + ':' + task.id;   // 2.19.3: si se corta, sale entero en una píldora al dejar el ratón 350 ms (pildoraNombre)
     item.innerHTML = `
       <div class="legend-dot" style="background:${task.color}"></div>
-      <span class="legend-name">${task.name}${task.deleted ? ' <span class="legend-deleted-tag">(eliminada)</span>' : ''}</span>
+      <span class="legend-name">${escHtml(task.name)}${task.deleted ? ' <span class="legend-deleted-tag">(eliminada)</span>' : ''}</span>
       <span class="day-total-time">${fmtHoras(secs * 1000)}</span>`;
     // 2.8.3: el clic ya no oculta sus bloques (no era práctico); el derecho la arranca.
     item.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); abrirMenuTareaLista(e, task); };
@@ -2043,9 +2043,9 @@ function renderDayEntries(col, date) {
       // El texto de la nota se ve en la propia tarjeta (no solo con el icono/tooltip),
       // pero solo si hay sitio de sobra: en bloques cortos solo cabría cortada.
       const notePreview = (entry.note && blockH >= 72)
-        ? `<div class="tb-note-preview">${noteIcon}<span>${entry.note}</span></div>`
+        ? `<div class="tb-note-preview">${noteIcon}<span>${escHtml(entry.note)}</span></div>`
         : '';
-      block.innerHTML = `<div class="tb-head"><div class="tb-name">${entryName}</div><span class="tb-time-dur">${formatDur(durMs)}</span></div><div class="tb-time"><span class="tb-time-top">${notePreview ? '' : noteIcon}<span class="tb-time-range">${timeRangeLabel(entry.start, entry.end)}</span></span></div>${notePreview}`;
+      block.innerHTML = `<div class="tb-head"><div class="tb-name">${escHtml(entryName)}</div><span class="tb-time-dur">${formatDur(durMs)}</span></div><div class="tb-time"><span class="tb-time-top">${notePreview ? '' : noteIcon}<span class="tb-time-range">${timeRangeLabel(entry.start, entry.end)}</span></span></div>${notePreview}`;
       block.dataset.taskId = task.id;
       block.dataset.startMs = String(entry.start);
       block.dataset.entryIndex = String(idx);
@@ -3219,7 +3219,7 @@ function renderPopupQuickActions(task, entryIndex, entry) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'pqa-btn ' + colorClass;
-    b.innerHTML = icon + `<span>${label}</span>`;
+    b.innerHTML = icon + `<span>${escHtml(label)}</span>`;
     b.onclick = onClick;
     return b;
   };

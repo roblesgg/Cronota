@@ -572,7 +572,7 @@
     </span>
     <div class="modo-md"><button type="button" id="mdLapiz" class="activo" title="Escribir"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button><button type="button" id="mdOjo" title="Ver cómo queda"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
   </div>
-  <textarea id="pnTexto" maxlength="4000" hidden></textarea>
+  <textarea id="pnTexto" maxlength="100000" hidden></textarea>
   <div class="vivo nota-texto" id="pnVivo" data-vacio="Escribe la nota… Admite Markdown: **negrita**, *cursiva*, # títulos, - listas, 1. números, [ ] casillas"></div>
   <div class="md-vista nota-texto" id="pnVista" hidden></div>
   <div class="props" id="pnProps"></div>
@@ -665,6 +665,7 @@ function pizarraDe(x) { const id = x && x.pizarra; return id && pizarras().some(
 function pizarraVista() { return pizarraActual && pizarras().some(b => b.id === pizarraActual) ? pizarraActual : ''; }
 const clavePiz = (k) => { const b = pizarraVista(); return b ? k + '.' + b : k; };   // vista y modo, de cada pizarra
 // Dentro de la caja, lo que se hace con las notas (y Ctrl+Z) va marcado para que main lo cifre.
+window.deshacerPropio = true;   // 2.19.7: aquí Ctrl+Z lo manda esta página (sabe si es la caja); shared.js lo mandaba otra vez
 const enviar = (type, payload) => {
   if (enCaja && /^(notas?-|undo$|redo$)/.test(type) && !/^nota-seccion/.test(type)) payload = { ...(payload || {}), caja: true };
   else if (!enCaja) {
@@ -859,12 +860,12 @@ async function abrirVisor(n, cual) {
   const cuerpo = v.querySelector('.visor-cuerpo');
   const { ruta } = await archivos('ruta', ref);
   const ext = (a.ext || '').toLowerCase();
-  if (!ruta) { cuerpo.innerHTML = `<div class="sin">${a.miniatura ? `<img src="${a.miniatura}" style="max-width:280px">` : ''}<span>Este archivo se añadió en otro PC: aquí solo está su vista previa.</span></div>`; return; }
+  if (!ruta) { cuerpo.innerHTML = `<div class="sin">${a.miniatura ? `<img src="${esc(a.miniatura)}" style="max-width:280px">` : ''}<span>Este archivo se añadió en otro PC: aquí solo está su vista previa.</span></div>`; return; }
   const url = require('url').pathToFileURL(ruta).href;
   if (EXT_IMAGEN.includes(ext)) cuerpo.innerHTML = `<img src="${url}" alt="">`;
   else if (ext === 'pdf') cuerpo.innerHTML = `<iframe src="${url}"></iframe>`;
   else if (EXT_TEXTO.includes(ext)) { const t = await archivos('texto', ref); cuerpo.innerHTML = '<pre></pre>'; cuerpo.firstChild.textContent = t.texto != null ? t.texto : (t.error || ''); }
-  else cuerpo.innerHTML = `<div class="sin">${a.miniatura ? `<img src="${a.miniatura}" style="max-width:280px;border-radius:12px">` : ''}<span>Este tipo de archivo se abre con su programa.</span><button class="btn-primary" id="visorAbrir">Abrir con su programa</button></div>`;
+  else cuerpo.innerHTML = `<div class="sin">${a.miniatura ? `<img src="${esc(a.miniatura)}" style="max-width:280px;border-radius:12px">` : ''}<span>Este tipo de archivo se abre con su programa.</span><button class="btn-primary" id="visorAbrir">Abrir con su programa</button></div>`;
   const ab = document.getElementById('visorAbrir'); if (ab) ab.onclick = () => archivos('abrir', ref);
 }
 function cerrarVisor() { ['visor', 'visorFondo'].forEach(id => { const x = document.getElementById(id); if (x) x.remove(); }); }
@@ -1051,7 +1052,7 @@ function tarjeta(n) {
   if (n.archivo) {
     el.classList.add('con-archivo');
     const a = n.archivo, pv = document.createElement('div'); pv.className = 'archivo-prev';
-    pv.innerHTML = (a.miniatura ? `<img src="${a.miniatura}" class="${a.icono ? 'icono' : ''}" alt="">` : '') + (a.ext ? `<span class="ext">${esc(a.ext)}</span>` : '');
+    pv.innerHTML = (a.miniatura ? `<img src="${esc(a.miniatura)}" class="${a.icono ? 'icono' : ''}" alt="">` : '') + (a.ext ? `<span class="ext">${esc(a.ext)}</span>` : '');
     // Cuando carga la imagen cambia el alto de la nota: las vistas ordenadas se recolocan.
     const img = pv.querySelector('img');
     if (img) img.addEventListener('load', () => { if (modo !== 'libre' || verHechas) { clearTimeout(recolocarT); recolocarT = setTimeout(() => colocar(false), 30); } }, { once: true });
@@ -1537,7 +1538,7 @@ function menuMapa(e) {
     { label: 'Nota aquí', hint: 'Escríbela en este sitio', icon: IC.plus, tone: 'accent', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '', conCol()) },
     { label: 'Lista aquí', hint: 'Con casillas para ir marcando', icon: IC.lista, tone: 'success', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '[ ] ', conCol()) },
     { label: 'Urgente aquí', hint: 'Nota con urgencia alta', icon: IC.urgencia, tone: 'danger', run: () => nuevaNotaEn(p.x - 24, p.y - 18, '', conCol({ urgencia: 'alta' })) },
-    portapapeles ? { label: 'Pegar como nota', hint: portapapeles.slice(0, 40), icon: IC.pegar, run: () => enviar('nota-crear', Object.assign({ texto: portapapeles.slice(0, 4000), seccion: filtroSeccion || null, x: p.x - 24, y: p.y - 18 }, 'seccion' in extraCol ? { seccion: extraCol.seccion || null } : {}, extraCol.urgencia ? { urgencia: extraCol.urgencia } : {})) } : null,
+    portapapeles ? { label: 'Pegar como nota', hint: portapapeles.slice(0, 40), icon: IC.pegar, run: () => enviar('nota-crear', Object.assign({ texto: portapapeles.slice(0, 100000), seccion: filtroSeccion || null, x: p.x - 24, y: p.y - 18 }, 'seccion' in extraCol ? { seccion: extraCol.seccion || null } : {}, extraCol.urgencia ? { urgencia: extraCol.urgencia } : {})) } : null,
     { label: 'Nueva sección', hint: 'Para agrupar notas', icon: IC.seccion, run: () => abrirPopSec(null) },
     { label: 'Ordenar', hint: modo === 'libre' ? 'En columnas, sin montarse' : 'Sin huecos, en su orden', icon: IC.lista, run: () => ordenarAqui() },
     { label: 'Ver todas', hint: 'Encuadrar el mapa', icon: IC.ver, run: () => encuadrar(true) },
@@ -2351,7 +2352,7 @@ function hacerCampo(id, tipo, vacio) {
   let valor = '';
   const etiqueta = () => {
     if (!valor) { b.innerHTML = `<span class="vacio">${vacio}</span>${FLECHA}`; return; }
-    if (tipo === 'seccion') { const sc = seccionDe(valor); b.innerHTML = `<i style="background:${sc ? sc.color : 'transparent'}"></i>${esc(sc ? sc.name : 'Sin sección')}${FLECHA}`; return; }
+    if (tipo === 'seccion') { const sc = seccionDe(valor); b.innerHTML = `<i style="background:${esc(sc ? sc.color : 'transparent')}"></i>${esc(sc ? sc.name : 'Sin sección')}${FLECHA}`; return; }
     const d = new Date(tipo === 'fecha' ? valor + 'T00:00' : valor);
     b.innerHTML = (tipo === 'fecha' ? d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }) : textoRecordatorio(d.getTime())) + FLECHA;
   };
@@ -2448,7 +2449,7 @@ function pintarAdjuntosPop() {
   cont.innerHTML = popArchivos.length ? `<div class="adj-tit">Adjuntos · ${popArchivos.length}</div>` : '';
   popArchivos.forEach((a, i) => {
     const f = document.createElement('div'); f.className = 'adj-fila';
-    f.innerHTML = (a.miniatura ? `<img src="${a.miniatura}" class="${a.icono ? 'icono' : ''}" alt="">` : `<span class="adj-ext">${esc((a.ext || '?').slice(0, 4))}</span>`)
+    f.innerHTML = (a.miniatura ? `<img src="${esc(a.miniatura)}" class="${a.icono ? 'icono' : ''}" alt="">` : `<span class="adj-ext">${esc((a.ext || '?').slice(0, 4))}</span>`)
       + `<span class="adj-nom" title="${esc(a.nombre)}">${esc(a.nombre)}</span><span class="adj-tam">${tamanoLegible(a.tamano)}</span>`
       + '<button type="button" class="adj-quitar" title="Quitar"><svg width="9" height="9" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>';
     f.querySelector('.adj-quitar').onclick = () => { popArchivos.splice(i, 1); pintarProps(); };
@@ -2679,7 +2680,7 @@ function autoGuardarPop() {
     popId = id; borrador = null;
     document.getElementById('pnTituloPop').textContent = 'Nota';
     document.getElementById('pnBorrar').style.display = '';
-  } else if (popId) enviar('nota-editar', { id: popId, ...d });
+  } else if (popId) enviar('nota-editar', { id: popId, ...d, auto: true });
   else return;
   popGuardado = firma; pintarGuardado('Guardada');
 }
@@ -2759,6 +2760,7 @@ document.addEventListener('keydown', (e) => {
   if (enCampo || e.target.isContentEditable) return;
   if (atajosNotas(e)) return;
   if (!(e.ctrlKey || e.metaKey)) return;
+  if (document.getElementById('popNota').style.display === 'flex') return;   // 2.19.7: con una nota abierta, no deshace lo de detrás
   if (e.key.toLowerCase() === 'z') { e.preventDefault(); enviar(e.shiftKey ? 'redo' : 'undo'); }
   if (e.key.toLowerCase() === 'y') { e.preventDefault(); enviar('redo'); }
 });
@@ -2793,7 +2795,7 @@ function pegar() {
     const ns = portapapelesNotas.notas, x0 = Math.min(...ns.map(n => n.x)), y0 = Math.min(...ns.map(n => n.y));
     enviar('notas-pegar', { lista: ns.map(n => ({ ...n, x: sitio.x + n.x - x0, y: sitio.y + n.y - y0 })) });
   } else if (texto.trim()) {
-    enviar('nota-crear', { texto: texto.trim().slice(0, 4000), seccion: filtroSeccion || null, x: sitio.x - 20, y: sitio.y - 16 });
+    enviar('nota-crear', { texto: texto.trim().slice(0, 100000), seccion: filtroSeccion || null, x: sitio.x - 20, y: sitio.y - 16 });
   }
 }
 function atajosNotas(e) {

@@ -787,7 +787,7 @@ function renderGroups(forzar) {
     header.innerHTML = `
       <svg class="group-grip" width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="2.5" cy="2.5" r="1.3"/><circle cx="7.5" cy="2.5" r="1.3"/><circle cx="2.5" cy="7" r="1.3"/><circle cx="7.5" cy="7" r="1.3"/><circle cx="2.5" cy="11.5" r="1.3"/><circle cx="7.5" cy="11.5" r="1.3"/></svg>
       <svg class="group-chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1l4 4-4 4"/></svg>
-      <span class="group-name">${g.name}</span>
+      <span class="group-name">${escHtml(g.name)}</span>
       ${g.virtual ? '' : botonPaleta(g)}
       <span class="group-count">${tasksInGroup.length}</span>
       <button class="group-tree-btn" title="Abrir o cerrar las subtareas de esta sección">
@@ -862,7 +862,7 @@ function renderGroups(forzar) {
           <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1l4 4-4 4"/></svg>
         </button>
         <div class="archived-dot" style="background:${t.color}" title="Cambiar color"></div>
-        <div class="archived-task-name-wrap"><span class="archived-task-name">${t.name}</span>${badgeHtml(t)}</div>
+        <div class="archived-task-name-wrap"><span class="archived-task-name">${escHtml(t.name)}</span>${badgeHtml(t)}</div>
         <span class="archived-task-time">${fmt(t.totalSecs)}</span>
         <button class="archived-edit" title="Cambiar el nombre">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
@@ -939,7 +939,7 @@ El calendario NO se toca: todo el tiempo que ya has registrado con ella se sigue
             fila.className = 'archived-sub';
             fila.innerHTML = `
               <span class="sub-bullet"></span>
-              <span class="sub-nombre">${sub.name}</span>
+              <span class="sub-nombre">${escHtml(sub.name)}</span>
               <span class="sub-tiempo">${fmt(sub.totalSecs)}</span>`;
             fila.title = `Empezar "${t.name}" en "${sub.name}"`;
             fila.onclick = (e) => { e.stopPropagation(); openStartPopup(t, sub.id); };
@@ -1203,7 +1203,7 @@ function renderTrash(list) {
     row.className = 'trash-row';
     row.innerHTML = `
       <div class="trash-dot" style="background:${t.color}"></div>
-      <span class="trash-name">${t.name}</span>
+      <span class="trash-name">${escHtml(t.name)}</span>
       <span class="trash-when">${daysLeft}d</span>`;
     const restore = document.createElement('button');
     restore.className = 'trash-btn restore';
@@ -1386,7 +1386,7 @@ function paletaDe(g) {
 function botonPaleta(g) {
   const pal = paletaDe(g);
   const dentro = pal ? pal.colors.slice(0, 3).map(c => `<i style="background:${c}"></i>`).join('') : ICONO_PALETA;
-  return `<button class="group-pal${pal ? ' con' : ''}" title="${pal ? 'Paleta: ' + pal.name : 'Ponerle colores a la sección'}">${dentro}</button>`;
+  return `<button class="group-pal${pal ? ' con' : ''}" title="${pal ? 'Paleta: ' + escHtml(pal.name) : 'Ponerle colores a la sección'}">${dentro}</button>`;
 }
 
 let palGrupoId = null;

@@ -1162,7 +1162,7 @@ function buildLeaveDays() {
     row.className = 'day-row' + (activo ? '' : ' off');
     row.innerHTML = `
       <span class="day-name">${d.nombre}</span>
-      <input type="time" class="time-input" value="${leaveDays[d.n] || '18:00'}" ${activo ? '' : 'disabled'}>
+      <input type="time" class="time-input" value="${escHtml(leaveDays[d.n] || '18:00')}" ${activo ? '' : 'disabled'}>
       <input type="checkbox" class="day-check" ${activo ? 'checked' : ''} title="Avisarme este día">`;
     const time = row.querySelector('.time-input');
     const check = row.querySelector('.day-check');
